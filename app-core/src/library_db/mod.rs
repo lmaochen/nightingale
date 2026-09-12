@@ -27,35 +27,37 @@ mod migrations;
 mod playlists;
 mod queries;
 mod rebase;
-pub mod remote;
+pub(crate) mod remote;
 mod songs;
 
-pub use analysis_queue::{
+pub(crate) use analysis_queue::{
     analysis_queue_clear, analysis_queue_delete, analysis_queue_load_rows,
     analysis_queue_save_rows, analysis_queue_upsert_row,
 };
-pub use migrations::rewrite_legacy_jellyfin_paths;
-pub use playlists::{PlaylistDefinition, PlaylistSongKeyKind, replace_all_playlists};
-pub use queries::{
-    iter_file_hashes_filtered_not_analyzed, iter_file_hashes_filtered_reanalyzable, load_meta_sql,
+pub(crate) use migrations::rewrite_legacy_jellyfin_paths;
+pub(crate) use playlists::{PlaylistDefinition, PlaylistSongKeyKind, replace_all_playlists};
+pub(crate) use queries::{
+    iter_file_hashes_filtered_analysis_busy, iter_file_hashes_filtered_full_reanalyzable,
+    iter_file_hashes_filtered_not_analyzed, iter_file_hashes_filtered_realignable,
+    iter_file_hashes_filtered_reanalyzable, iter_file_hashes_filtered_refreshable, load_meta_sql,
     load_songs_page, query_library_menu_items,
 };
-pub use rebase::{rebase_song_album_art_cache_paths, rebase_song_album_art_paths};
-pub use songs::{
+pub(crate) use rebase::{rebase_song_album_art_cache_paths, rebase_song_album_art_paths};
+pub(crate) use songs::{
     append_songs_for_scan, delete_songs_not_in_paths, load_all_songs, load_song_by_hash,
-    load_song_hash_strings, load_song_path_strings, read_library_meta, rekey_song, replace_all_songs_sorted,
-    update_library_meta, update_song_fields,
+    load_song_hash_strings, load_song_path_strings, load_songs_by_hashes, read_library_meta,
+    rekey_song, replace_all_songs_sorted, update_library_meta, update_song_fields,
 };
 
 /// Incremented at the start of each `start_scan` so in-flight scan threads stop writing
 /// after the library is cleared or replaced (folder change / new scan).
 static SCAN_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-pub fn bump_scan_generation() -> u64 {
+pub(crate) fn bump_scan_generation() -> u64 {
     SCAN_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-pub fn scan_generation_is_current(generation: u64) -> bool {
+pub(crate) fn scan_generation_is_current(generation: u64) -> bool {
     SCAN_GENERATION.load(Ordering::SeqCst) == generation
 }
 
@@ -74,7 +76,7 @@ pub fn init_library() -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub fn reconnect_library_at_root(root: &Path) -> Result<(), String> {
+pub(crate) fn reconnect_library_at_root(root: &Path) -> Result<(), String> {
     let db_path = root.join("songs.db");
     let conn = connection::open_connection(&db_path)
         .map_err(|e| format!("failed opening migrated songs db: {e}"))?;

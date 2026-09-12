@@ -15,8 +15,7 @@ use crate::{
     cache::CacheDir,
     config::AppConfig,
     library_db,
-    library_model::{LibraryMenuFilters, LoadSongsParams, SongsMeta, SongsStore},
-    analyzer::enqueue_one,
+    library_model::{LibraryMenuFilters, LoadSongsParams, SongTarget, SongsMeta, SongsStore},
     source::{ScanContext, active_source_from_config},
 };
 
@@ -28,11 +27,24 @@ impl SongsStore {
         let processed = library_db::load_all_songs().unwrap_or_default();
         let (folder, count) = library_db::read_library_meta().unwrap_or((String::new(), 0));
         let processed_count = processed.len();
+        let analyzed_count = processed.iter().filter(|song| song.is_analyzed).count();
+        let analysis_busy_count = analyzer::AnalysisQueue::load()
+            .entries
+            .values()
+            .filter(|status| {
+                matches!(
+                    status,
+                    analyzer::QueuedStatus::Queued | analyzer::QueuedStatus::Analyzing(_)
+                )
+            })
+            .count();
         SongsStore {
             count,
             folder,
             processed,
             processed_count,
+            analyzed_count,
+            analysis_busy_count,
         }
     }
 
@@ -42,7 +54,13 @@ impl SongsStore {
             folder: String::new(),
             processed: Vec::new(),
             processed_count: 0,
+            analyzed_count: 0,
+            analysis_busy_count: 0,
         })
+    }
+
+    pub fn load_by_hashes(file_hashes: &[String]) -> Vec<crate::song::Song> {
+        library_db::load_songs_by_hashes(file_hashes).unwrap_or_default()
     }
 
     pub fn load_meta() -> SongsMeta {
@@ -98,7 +116,9 @@ pub fn start_scan() {
 
         let config = AppConfig::load();
         if config.auto_analyze() {
-            analyzer::enqueue_all(&LibraryMenuFilters::default());
+            let _ = analyzer::enqueue(SongTarget::Filter {
+                filters: LibraryMenuFilters::default(),
+            });
         }
 
         if !config.auto_analyze_new_content() {
@@ -118,7 +138,7 @@ pub fn start_scan() {
                 newly_discovered.len()
             );
             for file_hash in newly_discovered {
-                enqueue_one(&file_hash);
+                analyzer::enqueue_one(&file_hash);
             }
         }
     });

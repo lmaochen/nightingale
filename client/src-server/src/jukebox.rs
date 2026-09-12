@@ -4,18 +4,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tokio::sync::RwLock;
 
-pub type ClientId = u64;
+pub(crate) type ClientId = u64;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-pub fn next_client_id() -> ClientId {
+pub(crate) fn next_client_id() -> ClientId {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Single shared playback state for the jukebox session. The server is the
 /// source of truth; every browser sees the same snapshot rebroadcast over WS.
 #[derive(Clone, Debug, Serialize)]
-pub struct JukeboxState {
+pub(crate) struct JukeboxState {
     pub karaoke_enabled: bool,
     pub session_pin: String,
     pub participants: Vec<JukeboxParticipant>,
@@ -106,7 +106,7 @@ impl JukeboxState {
     }
 }
 
-pub struct JukeboxStore {
+pub(crate) struct JukeboxStore {
     state: RwLock<JukeboxState>,
 }
 
@@ -117,7 +117,7 @@ impl Default for JukeboxStore {
 }
 
 impl JukeboxStore {
-    pub fn new(
+    pub(crate) fn new(
         karaoke_enabled: bool,
         session_pin: String,
         allow_guest_controls: bool,
@@ -133,11 +133,11 @@ impl JukeboxStore {
         }
     }
 
-    pub async fn snapshot(&self) -> JukeboxState {
+    pub(crate) async fn snapshot(&self) -> JukeboxState {
         self.state.read().await.clone()
     }
 
-    pub async fn mutate<F>(&self, f: F) -> JukeboxState
+    pub(crate) async fn mutate<F>(&self, f: F) -> JukeboxState
     where
         F: FnOnce(&mut JukeboxState),
     {

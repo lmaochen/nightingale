@@ -4,7 +4,7 @@ use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -15,10 +15,10 @@ use crate::cache::{CacheDir, models_dir};
 use crate::config::AppConfig;
 use crate::error::NightingaleError;
 use crate::library_db;
-use crate::library_model::LibraryMenuFilters;
+use crate::library_model::{LibraryMenuFilters, SongTarget};
 use crate::lyrics::{fetch_lrclib_lyrics, write_lyrics_file};
 use crate::song::{Song, SongOrigin, TranscriptSource, compute_file_hash, read_transcript_meta};
-use crate::source::active_source;
+use crate::source::{MediaSource, active_source};
 
 // ─── Analysis queue (persisted to disk) ──────────────────────────────
 
@@ -94,6 +94,7 @@ impl Drop for ServerProcess {
         let pid = self.child.id();
         info!("[analyzer] Killing server process (pid={pid})");
         SERVER_PID.store(0, Ordering::SeqCst);
+        lock_unpoisoned(&SERVER_INTERRUPT).take();
         if let Ok(stream) = self.writer.get_ref().try_clone() {
             let _ = stream.shutdown(Shutdown::Both);
         }
@@ -103,6 +104,11 @@ impl Drop for ServerProcess {
 }
 
 static ANALYZER_SERVER: LazyLock<Mutex<Option<ServerProcess>>> = LazyLock::new(|| Mutex::new(None));
+static SERVER_INTERRUPT: LazyLock<Mutex<Option<TcpStream>>> = LazyLock::new(|| Mutex::new(None));
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Debug, Deserialize)]
 struct ReadyHandshake {
@@ -176,7 +182,7 @@ fn connect_and_authenticate(
     let mut writer = BufWriter::new(writer_stream);
 
     let hello = serde_json::json!({"type": "hello", "token": token});
-    writer.write_all(serde_json::to_string(&hello).unwrap().as_bytes())?;
+    serde_json::to_writer(&mut writer, &hello)?;
     writer.write_all(b"\n")?;
     writer.flush()?;
 
@@ -206,7 +212,7 @@ fn spawn_server() -> Result<ServerProcess, NightingaleError> {
     let script = analyzer_dir().join("server.py");
     let models = models_dir();
     let ffmpeg = ffmpeg_path();
-    let ffmpeg_dir = ffmpeg.parent().unwrap_or(std::path::Path::new("."));
+    let ffmpeg_dir = ffmpeg.parent().unwrap_or(Path::new("."));
     let path_env = if let Some(existing) = std::env::var_os("PATH") {
         let mut paths = std::env::split_paths(&existing).collect::<Vec<_>>();
         paths.insert(0, ffmpeg_dir.to_path_buf());
@@ -281,6 +287,17 @@ fn spawn_server() -> Result<ServerProcess, NightingaleError> {
         }
     };
 
+    let interrupt = match writer.get_ref().try_clone() {
+        Ok(stream) => stream,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            SERVER_PID.store(0, Ordering::SeqCst);
+            return Err(error.into());
+        }
+    };
+    *lock_unpoisoned(&SERVER_INTERRUPT) = Some(interrupt);
+
     drain_lines_to_log(stdout_reader, "stdout");
     if let Some(stderr) = child.stderr.take() {
         drain_lines_to_log(BufReader::new(stderr), "stderr");
@@ -294,7 +311,7 @@ fn spawn_server() -> Result<ServerProcess, NightingaleError> {
 }
 
 fn ensure_server(
-    guard: &mut std::sync::MutexGuard<Option<ServerProcess>>,
+    guard: &mut MutexGuard<'_, Option<ServerProcess>>,
 ) -> Result<(), NightingaleError> {
     if guard.is_some() {
         return Ok(());
@@ -309,6 +326,7 @@ fn ensure_server(
 struct AnalyzerState {
     queue: VecDeque<String>,
     active_hash: Option<String>,
+    cancelled: HashSet<String>,
     worker_running: bool,
 }
 
@@ -316,6 +334,7 @@ static ANALYZER: LazyLock<Mutex<AnalyzerState>> = LazyLock::new(|| {
     Mutex::new(AnalyzerState {
         queue: VecDeque::new(),
         active_hash: None,
+        cancelled: HashSet::new(),
         worker_running: false,
     })
 });
@@ -325,13 +344,12 @@ static FORCE_TRANSCRIBE: LazyLock<Mutex<HashSet<String>>> =
 
 /// Hashes whose queued job should only run stem separation (key detect +
 /// separation) and keep the already-written LRC-provided transcript.
-static STEMS_ONLY: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+static STEMS_ONLY: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Mark a hash so its next analysis pass separates stems without transcribing,
 /// preserving the transcript built from provided LRC.
-pub fn mark_stems_only(file_hash: &str) {
-    STEMS_ONLY.lock().unwrap().insert(file_hash.to_string());
+pub(crate) fn mark_stems_only(file_hash: &str) {
+    lock_unpoisoned(&STEMS_ONLY).insert(file_hash.to_string());
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────
@@ -347,6 +365,26 @@ fn update_queue_status(file_hash: &str, status: QueuedStatus) {
 
 fn remove_from_queue(file_hash: &str) {
     let _ = library_db::analysis_queue_delete(file_hash);
+}
+
+fn take_cancelled(initial_hash: &str, file_hash: &str) -> bool {
+    let mut state = lock_unpoisoned(&ANALYZER);
+    state.cancelled.remove(initial_hash) | state.cancelled.remove(file_hash)
+}
+
+fn discard_cancelled_job(initial_hash: &str, file_hash: &str) -> bool {
+    if !take_cancelled(initial_hash, file_hash) {
+        return false;
+    }
+
+    remove_from_queue(initial_hash);
+    remove_from_queue(file_hash);
+    lock_unpoisoned(&FORCE_TRANSCRIBE).remove(initial_hash);
+    lock_unpoisoned(&FORCE_TRANSCRIBE).remove(file_hash);
+    lock_unpoisoned(&STEMS_ONLY).remove(initial_hash);
+    lock_unpoisoned(&STEMS_ONLY).remove(file_hash);
+    info!("[analyzer] Analysis cancelled for {file_hash}");
+    true
 }
 
 pub(crate) fn update_song_analyzed(
@@ -381,13 +419,6 @@ pub(crate) fn update_song_analyzed(
     let _ = library_db::update_song_fields(file_hash, &song);
 }
 
-fn ensure_worker_running(state: &mut AnalyzerState) {
-    if !state.worker_running && !state.queue.is_empty() {
-        state.worker_running = true;
-        spawn_worker();
-    }
-}
-
 // ─── Public API ──────────────────────────────────────────────────────
 
 pub(crate) fn is_usdx_song(file_hash: &str) -> bool {
@@ -398,34 +429,62 @@ pub(crate) fn is_usdx_song(file_hash: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn enqueue_one(file_hash: &str) {
-    if is_usdx_song(file_hash) {
-        return;
-    }
-    let mut state = ANALYZER.lock().unwrap();
-    if state.active_hash.as_deref() == Some(file_hash) {
-        return;
-    }
-    if !state.queue.iter().any(|h| h == file_hash) {
-        state.queue.push_back(file_hash.to_string());
-        update_queue_status(file_hash, QueuedStatus::Queued);
-    }
-    ensure_worker_running(&mut state);
+fn resolve_target<F>(target: SongTarget, filtered: F) -> Result<Vec<String>, String>
+where
+    F: FnOnce(&LibraryMenuFilters) -> rusqlite::Result<Vec<String>>,
+{
+    let mut hashes = match target {
+        SongTarget::Hashes { hashes } => hashes,
+        SongTarget::Filter { filters } => filtered(&filters).map_err(|e| e.to_string())?,
+    };
+    let mut seen = HashSet::new();
+    hashes.retain(|hash| seen.insert(hash.clone()));
+    Ok(hashes)
 }
 
-pub fn enqueue_all(filters: &LibraryMenuFilters) {
-    let queue = AnalysisQueue::load();
-    let mut state = ANALYZER.lock().unwrap();
+fn run_for_target<Q, A>(target: SongTarget, filtered: Q, mut action: A) -> Result<usize, String>
+where
+    Q: FnOnce(&LibraryMenuFilters) -> rusqlite::Result<Vec<String>>,
+    A: FnMut(&str) -> Result<bool, String>,
+{
+    let hashes = resolve_target(target, filtered)?;
+    let mut affected = 0;
+    let mut failures = Vec::new();
 
-    let pending_hashes =
-        library_db::iter_file_hashes_filtered_not_analyzed(filters).unwrap_or_default();
+    for hash in &hashes {
+        match action(hash) {
+            Ok(true) => affected += 1,
+            Ok(false) => {}
+            Err(error) => failures.push(format!("{hash}: {error}")),
+        }
+    }
 
+    if failures.is_empty() {
+        Ok(affected)
+    } else {
+        Err(format!(
+            "Updated {affected} song(s); {} failed: {}",
+            failures.len(),
+            failures.join("; ")
+        ))
+    }
+}
+
+fn enqueue_hashes(mut hashes: Vec<String>, skip_persisted: bool) -> usize {
+    hashes.retain(|hash| !is_usdx_song(hash));
+    let persisted = skip_persisted.then(AnalysisQueue::load);
+    let mut state = lock_unpoisoned(&ANALYZER);
     let mut newly_queued = Vec::new();
-    for file_hash in pending_hashes {
-        let dominated = !queue.entries.contains_key(&file_hash);
-        if dominated
-            && state.active_hash.as_deref() != Some(&file_hash)
-            && !state.queue.iter().any(|h| h == &file_hash)
+
+    for file_hash in hashes {
+        if persisted
+            .as_ref()
+            .is_some_and(|queue| queue.entries.contains_key(&file_hash))
+        {
+            continue;
+        }
+        if state.active_hash.as_deref() != Some(&file_hash)
+            && !state.queue.iter().any(|hash| hash == &file_hash)
         {
             state.queue.push_back(file_hash.clone());
             newly_queued.push(file_hash);
@@ -445,6 +504,75 @@ pub fn enqueue_all(filters: &LibraryMenuFilters) {
     if should_start {
         spawn_worker();
     }
+
+    newly_queued.len()
+}
+
+pub(crate) fn enqueue_one(file_hash: &str) {
+    enqueue_hashes(vec![file_hash.to_string()], false);
+}
+
+pub fn enqueue(target: SongTarget) -> Result<usize, String> {
+    let (hashes, skip_persisted) = match target {
+        SongTarget::Hashes { hashes } => (hashes, false),
+        SongTarget::Filter { filters } => (
+            library_db::iter_file_hashes_filtered_not_analyzed(&filters)
+                .map_err(|e| e.to_string())?,
+            true,
+        ),
+    };
+    Ok(enqueue_hashes(hashes, skip_persisted))
+}
+
+pub fn cancel_analysis(target: SongTarget) -> Result<usize, String> {
+    let hashes = resolve_target(target, library_db::iter_file_hashes_filtered_analysis_busy)?;
+    let persisted = AnalysisQueue::load();
+    let has_active_row = persisted
+        .entries
+        .values()
+        .any(|status| matches!(status, QueuedStatus::Analyzing(_)));
+    let mut state = lock_unpoisoned(&ANALYZER);
+    let mut affected = Vec::new();
+    let mut interrupt = false;
+
+    for hash in hashes {
+        let persisted_busy = persisted.entries.get(&hash).is_some_and(|status| {
+            matches!(status, QueuedStatus::Queued | QueuedStatus::Analyzing(_))
+        });
+        let active =
+            state.active_hash.as_deref() == Some(&hash) && (persisted_busy || has_active_row);
+        let queued = state.queue.iter().any(|queued_hash| queued_hash == &hash);
+
+        if !persisted_busy && !active && !queued {
+            continue;
+        }
+
+        state.queue.retain(|queued_hash| queued_hash != &hash);
+        let persisted_analyzing = matches!(
+            persisted.entries.get(&hash),
+            Some(QueuedStatus::Analyzing(_))
+        );
+        if active || persisted_analyzing {
+            state.cancelled.insert(hash.clone());
+        }
+        if persisted_analyzing || (active && has_active_row) {
+            interrupt = true;
+        }
+        affected.push(hash);
+    }
+    drop(state);
+
+    for hash in &affected {
+        remove_from_queue(hash);
+        lock_unpoisoned(&FORCE_TRANSCRIBE).remove(hash);
+        lock_unpoisoned(&STEMS_ONLY).remove(hash);
+    }
+
+    if interrupt && let Some(stream) = lock_unpoisoned(&SERVER_INTERRUPT).as_ref() {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+
+    Ok(affected.len())
 }
 
 /// Re-analyze every song matching `filters`, regardless of whether it has
@@ -471,55 +599,82 @@ pub fn shutdown_server() {
     let pid = SERVER_PID.swap(0, Ordering::SeqCst);
     if pid != 0 {
         info!("[analyzer] Graceful shutdown of server (pid={pid})");
-        if let Ok(mut guard) = ANALYZER_SERVER.try_lock() {
-            if let Some(server) = guard.as_mut() {
-                let _ = server.writer.write_all(b"{\"type\":\"quit\"}\n");
-                let _ = server.writer.flush();
-            }
+        if let Ok(mut guard) = ANALYZER_SERVER.try_lock()
+            && let Some(server) = guard.as_mut()
+        {
+            let _ = server.writer.write_all(b"{\"type\":\"quit\"}\n");
+            let _ = server.writer.flush();
         }
         std::thread::spawn(move || {
             let _ = Command::new("kill").args([&pid.to_string()]).status();
-            std::thread::sleep(std::time::Duration::from_secs(3));
+            std::thread::sleep(Duration::from_secs(3));
             let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
         });
     }
 }
 
-pub fn delete_cache(file_hash: &str) {
+fn delete_cache_one(file_hash: &str) -> bool {
     if is_usdx_song(file_hash) {
-        return;
+        return false;
     }
     let cache = CacheDir::new();
     cache.delete_song_cache(file_hash);
     update_song_analyzed(file_hash, false, None, None, None, None);
+    true
 }
 
-pub fn reanalyze_transcript(file_hash: &str, language: Option<String>) {
+pub fn delete_cache(target: SongTarget) -> Result<usize, String> {
+    run_for_target(
+        target,
+        library_db::iter_file_hashes_filtered_full_reanalyzable,
+        |hash| Ok(delete_cache_one(hash)),
+    )
+}
+
+fn reanalyze_transcript_one(file_hash: &str, language: Option<String>) -> bool {
     if is_usdx_song(file_hash) {
-        return;
+        return false;
     }
 
-    if let Some(lang) = language {
-        if !lang.is_empty() {
-            let mut config = AppConfig::load();
-            config.set_language_override(file_hash.to_string(), lang);
-            config.save();
-        }
+    if let Some(lang) = language
+        && !lang.is_empty()
+    {
+        let mut config = AppConfig::load();
+        config.set_language_override(file_hash.to_string(), lang);
+        config.save();
     }
     reanalyze(file_hash, false);
+    true
 }
 
-pub fn reanalyze_full(file_hash: &str) {
+pub fn reanalyze_transcript(target: SongTarget, language: Option<String>) -> Result<usize, String> {
+    run_for_target(
+        target,
+        library_db::iter_file_hashes_filtered_realignable,
+        |hash| Ok(reanalyze_transcript_one(hash, language.clone())),
+    )
+}
+
+fn reanalyze_full_one(file_hash: &str) -> bool {
     if is_usdx_song(file_hash) {
-        return;
+        return false;
     }
 
     reanalyze(file_hash, true);
+    true
 }
 
-pub fn realign(file_hash: &str, language: Option<String>) {
+pub fn reanalyze_full(target: SongTarget) -> Result<usize, String> {
+    run_for_target(
+        target,
+        library_db::iter_file_hashes_filtered_full_reanalyzable,
+        |hash| Ok(reanalyze_full_one(hash)),
+    )
+}
+
+fn realign_one(file_hash: &str, language: Option<String>) -> bool {
     if is_usdx_song(file_hash) {
-        return;
+        return false;
     }
 
     if let Some(lang) = language.as_ref().filter(|lang| !lang.is_empty()) {
@@ -545,19 +700,66 @@ pub fn realign(file_hash: &str, language: Option<String>) {
         None,
     );
     enqueue_one(file_hash);
+    true
 }
 
-pub fn reanalyze_force_transcribe(file_hash: &str) {
+pub fn realign(target: SongTarget, language: Option<String>) -> Result<usize, String> {
+    run_for_target(
+        target,
+        library_db::iter_file_hashes_filtered_realignable,
+        |hash| Ok(realign_one(hash, language.clone())),
+    )
+}
+
+fn reanalyze_force_transcribe_one(file_hash: &str) -> bool {
     if is_usdx_song(file_hash) {
-        return;
+        return false;
     }
 
-    FORCE_TRANSCRIBE
-        .lock()
-        .unwrap()
-        .insert(file_hash.to_string());
+    lock_unpoisoned(&FORCE_TRANSCRIBE).insert(file_hash.to_string());
 
     reanalyze(file_hash, false);
+    true
+}
+
+pub fn reanalyze_force_transcribe(target: SongTarget) -> Result<usize, String> {
+    run_for_target(
+        target,
+        library_db::iter_file_hashes_filtered_realignable,
+        |hash| Ok(reanalyze_force_transcribe_one(hash)),
+    )
+}
+
+// Refresh metadata such as artist and cover art without touching analysis-derived fields.
+fn refresh_metadata_one(
+    file_hash: &str,
+    source: &dyn MediaSource,
+    cache: &CacheDir,
+) -> Result<bool, String> {
+    let Some(mut song) = library_db::load_song_by_hash(file_hash).map_err(|e| e.to_string())?
+    else {
+        return Ok(false);
+    };
+    if song.usdx.is_some() {
+        return Ok(false);
+    }
+    source
+        .refresh_metadata(&mut song, cache)
+        .map_err(|e| e.to_string())?;
+    library_db::update_song_fields(file_hash, &song).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+pub fn refresh_metadata(target: SongTarget) -> Result<usize, String> {
+    let source = active_source()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "no active library source".to_string())?;
+    let cache = CacheDir::new();
+    run_for_target(
+        target,
+        library_db::iter_file_hashes_filtered_refreshable,
+        |hash| refresh_metadata_one(hash, source.as_ref(), &cache),
+    )
 }
 
 fn reanalyze(file_hash: &str, full: bool) {
@@ -623,7 +825,7 @@ fn spawn_worker() {
 
         loop {
             let file_hash = {
-                let mut state = ANALYZER.lock().unwrap();
+                let mut state = lock_unpoisoned(&ANALYZER);
                 match state.queue.pop_front() {
                     Some(hash) => {
                         state.active_hash = Some(hash.clone());
@@ -639,7 +841,7 @@ fn spawn_worker() {
 
             process_song(&file_hash, &cache);
 
-            let mut state = ANALYZER.lock().unwrap();
+            let mut state = lock_unpoisoned(&ANALYZER);
             state.active_hash = None;
         }
     });
@@ -647,22 +849,30 @@ fn spawn_worker() {
 
 fn process_song(initial_hash: &str, cache: &CacheDir) {
     let Some(song) = library_db::load_song_by_hash(initial_hash).ok().flatten() else {
-        warn!("[analyzer] Song with hash {initial_hash} not found in store, skipping");
+        if !discard_cancelled_job(initial_hash, initial_hash) {
+            warn!("[analyzer] Song with hash {initial_hash} not found in store, skipping");
+        }
         return;
     };
 
     let (song, local_path, file_hash_owned) = match prepare_audio_for_analysis(&song, cache) {
         Ok(out) => out,
         Err(e) => {
-            warn!("[analyzer] Failed to prepare audio for analysis: {e}");
-            update_queue_status(
-                initial_hash,
-                QueuedStatus::Failed(format!("audio prep failed: {e}")),
-            );
+            if !discard_cancelled_job(initial_hash, initial_hash) {
+                warn!("[analyzer] Failed to prepare audio for analysis: {e}");
+                update_queue_status(
+                    initial_hash,
+                    QueuedStatus::Failed(format!("audio prep failed: {e}")),
+                );
+            }
             return;
         }
     };
     let file_hash = file_hash_owned.as_str();
+
+    if discard_cancelled_job(initial_hash, file_hash) {
+        return;
+    }
 
     info!(
         "[analyzer] Starting analysis: {} (hash={})",
@@ -675,7 +885,7 @@ fn process_song(initial_hash: &str, cache: &CacheDir) {
     // Stems-only: keep the LRC-provided transcript and just separate stems.
     // The intent may have been keyed by the pre-rekey hash for remote songs.
     let stems_only = {
-        let mut set = STEMS_ONLY.lock().unwrap();
+        let mut set = lock_unpoisoned(&STEMS_ONLY);
         set.remove(file_hash) || set.remove(initial_hash)
     };
     if stems_only && file_hash != initial_hash {
@@ -688,7 +898,7 @@ fn process_song(initial_hash: &str, cache: &CacheDir) {
     }
 
     let config = AppConfig::load();
-    let skip_lrclib = stems_only || FORCE_TRANSCRIBE.lock().unwrap().remove(file_hash);
+    let skip_lrclib = stems_only || lock_unpoisoned(&FORCE_TRANSCRIBE).remove(file_hash);
     let lyrics_path = if skip_lrclib {
         None
     } else {
@@ -730,22 +940,66 @@ fn process_song(initial_hash: &str, cache: &CacheDir) {
         cmd_json["language"] = serde_json::json!(lang);
     }
 
-    let json_str = serde_json::to_string(&cmd_json).unwrap();
+    if discard_cancelled_job(initial_hash, file_hash) {
+        return;
+    }
+
+    let json_str = match serde_json::to_string(&cmd_json) {
+        Ok(json) => json,
+        Err(error) => {
+            if !discard_cancelled_job(initial_hash, file_hash) {
+                update_queue_status(file_hash, QueuedStatus::Failed(error.to_string()));
+            }
+            return;
+        }
+    };
     let mut retried = false;
 
     loop {
-        let mut guard = ANALYZER_SERVER.lock().unwrap();
+        let mut guard = lock_unpoisoned(&ANALYZER_SERVER);
 
         if let Err(e) = ensure_server(&mut guard) {
-            warn!("[analyzer] Failed to start server: {e}");
-            update_queue_status(file_hash, QueuedStatus::Failed(e.to_string()));
+            if !discard_cancelled_job(initial_hash, file_hash) {
+                warn!("[analyzer] Failed to start server: {e}");
+                update_queue_status(file_hash, QueuedStatus::Failed(e.to_string()));
+            }
             return;
         }
 
-        let server = guard.as_mut().unwrap();
-        match send_and_monitor(server, &json_str, Some(file_hash)) {
+        if discard_cancelled_job(initial_hash, file_hash) {
+            *guard = None;
+            return;
+        }
+
+        let Some(server) = guard.as_mut() else {
+            update_queue_status(
+                file_hash,
+                QueuedStatus::Failed("analyzer server unavailable".into()),
+            );
+            return;
+        };
+        match send_and_monitor(server, &json_str, Some(file_hash), Some(initial_hash)) {
             Ok(SongResult::Done) => {
-                finalize_song(file_hash, cache);
+                let mut state = lock_unpoisoned(&ANALYZER);
+                let cancelled =
+                    state.cancelled.remove(initial_hash) | state.cancelled.remove(file_hash);
+                if cancelled {
+                    drop(state);
+                    remove_from_queue(initial_hash);
+                    remove_from_queue(file_hash);
+                    lock_unpoisoned(&FORCE_TRANSCRIBE).remove(initial_hash);
+                    lock_unpoisoned(&FORCE_TRANSCRIBE).remove(file_hash);
+                    lock_unpoisoned(&STEMS_ONLY).remove(initial_hash);
+                    lock_unpoisoned(&STEMS_ONLY).remove(file_hash);
+                    *guard = None;
+                } else {
+                    finalize_song(file_hash, cache);
+                }
+                return;
+            }
+            Ok(SongResult::Cancelled) => {
+                let _ = discard_cancelled_job(initial_hash, file_hash);
+                *guard = None;
                 return;
             }
             Ok(SongResult::Oom) => {
@@ -766,6 +1020,11 @@ fn process_song(initial_hash: &str, cache: &CacheDir) {
                 return;
             }
             Err(e) => {
+                if discard_cancelled_job(initial_hash, file_hash) {
+                    *guard = None;
+                    return;
+                }
+
                 warn!("[analyzer] Server crashed: {e}");
                 *guard = None;
 
@@ -822,7 +1081,7 @@ fn finalize_song(file_hash: &str, cache: &CacheDir) {
 /// The musical key is then detected on a background thread (which contends on
 /// the analyzer server) and patched in once it lands, so the key/tempo controls
 /// unlock later without blocking playback.
-pub fn prepare_lrc_no_stems(file_hash: &str) -> Result<(), NightingaleError> {
+pub(crate) fn prepare_lrc_no_stems(file_hash: &str) -> Result<(), NightingaleError> {
     let cache = CacheDir::new();
     let Some(song) = library_db::load_song_by_hash(file_hash).ok().flatten() else {
         return Err(NightingaleError::Other("Song not found".into()));
@@ -898,16 +1157,21 @@ fn run_key_pass(
         "skip_transcription": true,
         "skip_separation": true,
     });
-    let json_str = serde_json::to_string(&cmd_json).unwrap();
+    let json_str = serde_json::to_string(&cmd_json)?;
 
     let mut retried = false;
     loop {
-        let mut guard = ANALYZER_SERVER.lock().unwrap();
+        let mut guard = lock_unpoisoned(&ANALYZER_SERVER);
         ensure_server(&mut guard)?;
-        let server = guard.as_mut().unwrap();
+        let server = guard
+            .as_mut()
+            .ok_or_else(|| NightingaleError::Other("analyzer server unavailable".into()))?;
         // `None` progress hash keeps this off the status pipe (no queue rows).
-        match send_and_monitor(server, &json_str, None) {
+        match send_and_monitor(server, &json_str, None, None) {
             Ok(SongResult::Done) => return Ok(()),
+            Ok(SongResult::Cancelled) => {
+                return Err(NightingaleError::Other("key detection cancelled".into()));
+            }
             Ok(SongResult::Oom) | Err(_) => {
                 *guard = None;
                 if !retried {
@@ -986,6 +1250,7 @@ fn prepare_audio_for_analysis(
 
 enum SongResult {
     Done,
+    Cancelled,
     Oom,
     Error(String),
 }
@@ -1013,6 +1278,7 @@ fn send_and_monitor(
     server: &mut ServerProcess,
     json_cmd: &str,
     progress_hash: Option<&str>,
+    initial_hash: Option<&str>,
 ) -> Result<SongResult, NightingaleError> {
     server.writer.write_all(json_cmd.as_bytes())?;
     server.writer.write_all(b"\n")?;
@@ -1020,11 +1286,27 @@ fn send_and_monitor(
 
     let mut line_buf = String::new();
     loop {
+        if progress_hash.is_some_and(|hash| {
+            let state = lock_unpoisoned(&ANALYZER);
+            state.cancelled.contains(hash)
+                || initial_hash.is_some_and(|initial| state.cancelled.contains(initial))
+        }) {
+            return Ok(SongResult::Cancelled);
+        }
+
         line_buf.clear();
         let bytes = server.reader.read_line(&mut line_buf)?;
 
         if bytes == 0 {
             return Err("Server closed connection unexpectedly".into());
+        }
+
+        if progress_hash.is_some_and(|hash| {
+            let state = lock_unpoisoned(&ANALYZER);
+            state.cancelled.contains(hash)
+                || initial_hash.is_some_and(|initial| state.cancelled.contains(initial))
+        }) {
+            return Ok(SongResult::Cancelled);
         }
 
         let line = line_buf.trim();
@@ -1049,7 +1331,7 @@ fn send_and_monitor(
                     update_queue_status(hash, QueuedStatus::Analyzing(pct as usize));
                 }
             }
-            ServerEvent::Done { .. } => return Ok(SongResult::Done),
+            ServerEvent::Done => return Ok(SongResult::Done),
             ServerEvent::Error { kind, msg } => {
                 let kind_s = kind.as_deref().unwrap_or("generic");
                 if kind_s == "oom" {

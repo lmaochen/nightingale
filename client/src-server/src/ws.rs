@@ -16,7 +16,7 @@ use crate::jukebox::{
 };
 use crate::state::AppState;
 
-pub async fn handle_upgrade(
+pub(crate) async fn handle_upgrade(
     State(state): State<AppState>,
     upgrade: WebSocketUpgrade,
 ) -> impl IntoResponse {
@@ -190,7 +190,7 @@ enum ClientFrame {
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub struct JukeboxPatch {
+pub(crate) struct JukeboxPatch {
     #[serde(default)]
     current_song: Option<Option<String>>,
     #[serde(default)]

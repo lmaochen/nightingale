@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
-use crate::cache::{CachePaths, config_path};
 use crate::secret;
+use crate::{
+    cache::{CachePaths, config_path},
+    library_model::SongSort,
+};
 
 /// Where the user wants Nightingale to source songs from. Persisted in
 /// `config.json` and consumed by both the scanner and the analyzer.
@@ -192,6 +195,7 @@ pub struct AppConfig {
     pub last_theme: Option<usize>,
     pub guide_volume: Option<f64>,
     pub fullscreen: Option<bool>,
+    pub playback_mode: Option<String>,
     pub dark_mode: Option<bool>,
     pub mic_active: Option<bool>,
     /// `serde(alias = "mic_mirroring")` keeps configs written by builds that
@@ -209,12 +213,16 @@ pub struct AppConfig {
     pub last_video_flavor: Option<usize>,
     pub lyrics_vertical_position: Option<String>,
     pub lyrics_horizontal_position: Option<String>,
+    pub lyrics_scale: Option<f64>,
+    pub pitch_graph_scale: Option<f64>,
     pub separator: Option<String>,
     pub asr_engine: Option<String>,
     pub align_backend: Option<String>,
     pub vocal_detection_threshold_pct: Option<f64>,
     pub auto_analyze: Option<bool>,
     pub song_list_view: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_song_list_sort")]
+    pub song_list_sort: Option<Vec<SongSort>>,
     pub language_overrides: Option<HashMap<String, String>>,
     /// Enables host/guest karaoke session mode in the web UI.
     pub karaoke_enabled: Option<bool>,
@@ -257,6 +265,25 @@ fn default_data_path_option() -> Option<PathBuf> {
     Some(AppConfig::default_data_path())
 }
 
+fn deserialize_song_list_sort<'de, D>(deserializer: D) -> Result<Option<Vec<SongSort>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum PersistedSongSort {
+        One(SongSort),
+        Many(Vec<SongSort>),
+    }
+
+    Ok(
+        Option::<PersistedSongSort>::deserialize(deserializer)?.map(|sort| match sort {
+            PersistedSongSort::One(sort) => vec![sort],
+            PersistedSongSort::Many(sorts) => sorts,
+        }),
+    )
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -267,6 +294,7 @@ impl Default for AppConfig {
             last_theme: None,
             guide_volume: None,
             fullscreen: None,
+            playback_mode: None,
             dark_mode: None,
             mic_active: None,
             mic_monitoring: None,
@@ -279,12 +307,15 @@ impl Default for AppConfig {
             last_video_flavor: None,
             lyrics_vertical_position: None,
             lyrics_horizontal_position: None,
+            lyrics_scale: None,
+            pitch_graph_scale: None,
             separator: None,
             asr_engine: None,
             align_backend: None,
             vocal_detection_threshold_pct: None,
             auto_analyze: None,
             song_list_view: None,
+            song_list_sort: None,
             language_overrides: None,
             karaoke_enabled: None,
             karaoke_pin: None,
@@ -323,10 +354,10 @@ impl AppConfig {
         }
         // One-shot promotion of the legacy `last_folder` field into the new
         // `library_source` enum so old installs keep scanning the same folder.
-        if self.library_source.is_none() {
-            if let Some(path) = self.last_folder.take() {
-                self.library_source = Some(LibrarySource::Folder { path });
-            }
+        if self.library_source.is_none()
+            && let Some(path) = self.last_folder.take()
+        {
+            self.library_source = Some(LibrarySource::Folder { path });
         }
         self
     }

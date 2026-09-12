@@ -1,10 +1,11 @@
-import { Button } from "@/components/ui/button";
-import { useJukeboxSession } from "@/hooks/use-jukebox-session";
-import { useConfig } from "@/queries/use-config";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 
-const DEFAULT_HOST_NAME = "Host";
+import { useJukeboxSession } from '@/features/playback/hooks/use-jukebox-session';
+import { Button } from '@/shared/components/ui/button';
+import { useConfig } from '@/shared/config/use-config';
+
+const DEFAULT_HOST_NAME = 'Host';
 
 export function KaraokeHostPage() {
   const { data: config } = useConfig();
@@ -12,40 +13,48 @@ export function KaraokeHostPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [name, setName] = useState(DEFAULT_HOST_NAME);
-  const [pin, setPin] = useState("1234");
+  const [pin, setPin] = useState('1234');
   const autoNextHandledRef = useRef(false);
   const lastJoinAttemptRef = useRef<string | null>(null);
 
   useEffect(() => {
     setName(config?.karaoke_display_name ?? DEFAULT_HOST_NAME);
-    setPin(config?.karaoke_pin ?? "1234");
+    setPin(config?.karaoke_pin ?? '1234');
   }, [config?.karaoke_display_name, config?.karaoke_pin]);
 
   useEffect(() => {
-    if (!connected) return;
-    if (me?.role === "host") return;
+    if (!connected) {
+      return;
+    }
+    if (me?.role === 'host') {
+      return;
+    }
     const joinName = name.trim() || DEFAULT_HOST_NAME;
     const attemptKey = `${pin}::${joinName}`;
-    if (lastJoinAttemptRef.current === attemptKey) return;
+    if (lastJoinAttemptRef.current === attemptKey) {
+      return;
+    }
     lastJoinAttemptRef.current = attemptKey;
     actions.join(pin, joinName, true);
   }, [actions, connected, me?.role, name, pin]);
 
   useEffect(() => {
-    const shouldAutoNext = searchParams.get("autoNext") === "1";
-    if (!shouldAutoNext || autoNextHandledRef.current || me?.role !== "host") return;
+    const shouldAutoNext = searchParams.get('autoNext') === '1';
+    if (!shouldAutoNext || autoNextHandledRef.current || me?.role !== 'host') {
+      return;
+    }
 
     autoNextHandledRef.current = true;
-    actions.adminAction("next-song");
+    actions.adminAction('next-song');
     const next = new URLSearchParams(searchParams);
-    next.delete("autoNext");
+    next.delete('autoNext');
     setSearchParams(next, { replace: true });
   }, [actions, me?.role, searchParams, setSearchParams]);
 
-  const hostOccupied = snapshot?.host != null && me?.role !== "host";
+  const hostOccupied = snapshot?.host != null && me?.role !== 'host';
   const handleExitHost = () => {
     actions.leave();
-    navigate("/", { replace: true });
+    navigate('/', { replace: true });
   };
 
   return (
@@ -59,12 +68,12 @@ export function KaraokeHostPage() {
         </div>
         <p className="text-xs uppercase tracking-[0.2em] text-white/60">Nightingale Booth</p>
         <h1 className="mt-3 text-4xl font-semibold md:text-6xl">
-          {snapshot?.current_song ? "Now Playing" : "Waiting for songs"}
+          {snapshot?.current_song ? 'Now Playing' : 'Waiting for songs'}
         </h1>
         <p className="mt-3 text-lg text-white/80">
           {snapshot?.current_song
-            ? "Playback is running on this host display"
-            : "Guests can queue songs from their phones"}
+            ? 'Playback is running on this host display'
+            : 'Guests can queue songs from their phones'}
         </p>
         <p className="mt-2 text-base text-white/70">Join code: {snapshot?.session_pin ?? pin}</p>
         {hostOccupied && (

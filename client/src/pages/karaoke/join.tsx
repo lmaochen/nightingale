@@ -1,63 +1,66 @@
-import { loadSongs } from "@/bridge/songs";
+import { useQuery } from '@tanstack/react-query';
+import { Loader2Icon } from 'lucide-react';
+import type { FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+
 import {
   downtifyLoadQueue,
   downtifyQueueDownload,
   downtifySearchSongs,
   type DowntifyQueueEntry,
   type DowntifySong,
-} from "@/bridge/downtify";
-import { convertFileSrc } from "@/bridge/media";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { useJukeboxSession } from "@/hooks/use-jukebox-session";
-import type { Song } from "@/types/Song";
-import { loadAnalysisQueue } from "@/bridge/songs";
-import { ANALYSIS_QUEUE, DOWNTIFY_QUEUE } from "@/queries/keys";
-import { useLibraryMenuItems } from "@/queries/use-library-menu-items";
-import { useQuery } from "@tanstack/react-query";
-import { Loader2Icon } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
+} from '@/bridge/downtify';
+import { convertFileSrc } from '@/bridge/media';
+import { loadAnalysisQueue, loadSongs } from '@/bridge/songs';
+import { useLibraryMenuItems } from '@/features/library/queries/use-library-menu-items';
+import { useJukeboxSession } from '@/features/playback/hooks/use-jukebox-session';
+import { Button } from '@/shared/components/ui/button';
+import { Input } from '@/shared/components/ui/input';
+import { ANALYSIS_QUEUE, DOWNTIFY_QUEUE } from '@/shared/query-keys';
+import type { Song } from '@/types/Song';
 
-const DEFAULT_JOIN_NAME = "Guest";
+const DEFAULT_JOIN_NAME = 'Guest';
 const LIBRARY_TAKE = 120;
-const DEFAULT_LIBRARY_FILTER = "all";
+const DEFAULT_LIBRARY_FILTER = 'all';
 
-type LibraryFilterMode = "all" | "analysed" | "unanalysed" | "videos";
+type LibraryFilterMode = 'all' | 'analysed' | 'unanalysed' | 'videos';
 
 type ImportStage =
-  | { kind: "downloading" }
-  | { kind: "waiting-library" }
-  | { kind: "analyzing"; pct: number }
-  | { kind: "queued" }
-  | { kind: "failed"; message: string };
+  | { kind: 'downloading' }
+  | { kind: 'waiting-library' }
+  | { kind: 'analyzing'; pct: number }
+  | { kind: 'queued' }
+  | { kind: 'failed'; message: string };
 
-interface PendingImport {
+type PendingImport = {
   key: string;
   title: string;
   artist: string;
   song: DowntifySong;
   stage: ImportStage;
-}
+};
 
 function formatAnalysisStatus(status: unknown): string {
-  if (status === "Queued") return "Queued";
-  if (status && typeof status === "object") {
+  if (status === 'Queued') {
+    return 'Queued';
+  }
+  if (status && typeof status === 'object') {
     if (
-      "Analyzing" in status &&
-      typeof (status as { Analyzing?: unknown }).Analyzing === "number"
+      'Analyzing' in status &&
+      typeof (status as { Analyzing?: unknown }).Analyzing === 'number'
     ) {
       return `Analyzing ${Math.round((status as { Analyzing: number }).Analyzing)}%`;
     }
-    if ("Failed" in status && typeof (status as { Failed?: unknown }).Failed === "string") {
+    if ('Failed' in status && typeof (status as { Failed?: unknown }).Failed === 'string') {
       return `Failed: ${(status as { Failed: string }).Failed}`;
     }
   }
-  return "Queued";
+  return 'Queued';
 }
 
 function normalize(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function artistInitial(value: string): string | null {
@@ -70,33 +73,37 @@ function artistAnchorId(initial: string): string {
 }
 
 function pendingKey(song: DowntifySong): string {
-  if (typeof song.song_id === "string" && song.song_id.length > 0) return `song_id:${song.song_id}`;
-  if (typeof song.url === "string" && song.url.length > 0) return `url:${song.url}`;
+  if (typeof song.song_id === 'string' && song.song_id.length > 0) {
+    return `song_id:${song.song_id}`;
+  }
+  if (typeof song.url === 'string' && song.url.length > 0) {
+    return `url:${song.url}`;
+  }
   return `raw:${JSON.stringify(song)}`;
 }
 
 function pendingTitle(song: DowntifySong): string {
-  return typeof song.name === "string" && song.name.trim().length > 0 ? song.name : "Unknown title";
+  return typeof song.name === 'string' && song.name.trim().length > 0 ? song.name : 'Unknown title';
 }
 
 function pendingArtist(song: DowntifySong): string {
   if (Array.isArray(song.artists) && song.artists.length > 0) {
-    return song.artists.filter((v) => typeof v === "string").join(", ") || "Unknown artist";
+    return song.artists.filter((v) => typeof v === 'string').join(', ') || 'Unknown artist';
   }
-  return "Unknown artist";
+  return 'Unknown artist';
 }
 
 export function KaraokeJoinPage() {
   const { connected, snapshot, me, actions } = useJukeboxSession();
   const [name, setName] = useState(DEFAULT_JOIN_NAME);
-  const [pin, setPin] = useState("");
-  const [query, setQuery] = useState("");
-  const [artistQuery, setArtistQuery] = useState("");
+  const [pin, setPin] = useState('');
+  const [query, setQuery] = useState('');
+  const [artistQuery, setArtistQuery] = useState('');
   const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
   const [showArtistSection, setShowArtistSection] = useState(true);
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<Song[]>([]);
-  const [importQuery, setImportQuery] = useState("");
+  const [importQuery, setImportQuery] = useState('');
   const [importSearching, setImportSearching] = useState(false);
   const [importResults, setImportResults] = useState<DowntifySong[]>([]);
   const [downloadingSongId, setDownloadingSongId] = useState<string | null>(null);
@@ -111,7 +118,7 @@ export function KaraokeJoinPage() {
   const downtifyActiveQueue = useMemo(
     () =>
       (downtifyQueueQuery.data ?? []).filter(
-        (entry: DowntifyQueueEntry) => entry.status === "queued" || entry.status === "downloading",
+        (entry: DowntifyQueueEntry) => entry.status === 'queued' || entry.status === 'downloading',
       ),
     [downtifyQueueQuery.data],
   );
@@ -128,7 +135,7 @@ export function KaraokeJoinPage() {
   const fullAnalysisEntries = analysisQuery.data?.entries ?? {};
   const { data: libraryMenu } = useLibraryMenuItems();
   const catalogQuery = useQuery({
-    queryKey: ["join-library-catalog"],
+    queryKey: ['join-library-catalog'],
     queryFn: async () =>
       loadSongs({
         search: null,
@@ -141,6 +148,7 @@ export function KaraokeJoinPage() {
           transcript_source: null,
           search: null,
         },
+        sort: null,
         skip: 0,
         take: LIBRARY_TAKE,
       }),
@@ -174,7 +182,9 @@ export function KaraokeJoinPage() {
     const initials = new Set<string>();
     for (const artist of allArtists) {
       const initial = artistInitial(artist);
-      if (initial) initials.add(initial);
+      if (initial) {
+        initials.add(initial);
+      }
     }
     return [...initials].sort();
   }, [allArtists]);
@@ -182,35 +192,41 @@ export function KaraokeJoinPage() {
     const first = new Map<string, string>();
     for (const artist of visibleArtists) {
       const initial = artistInitial(artist);
-      if (!initial || first.has(initial)) continue;
+      if (!initial || first.has(initial)) {
+        continue;
+      }
       first.set(initial, artist);
     }
     return first;
   }, [visibleArtists]);
 
   const canControl = useMemo(() => {
-    if (!snapshot || !me) return false;
+    if (!snapshot || !me) {
+      return false;
+    }
     return snapshot.host === me.client_id || snapshot.allow_guest_controls;
   }, [snapshot, me]);
   const queuedHashes = useMemo(() => {
     const hashes = new Set<string>();
     for (const item of snapshot?.queue ?? []) {
       const hash = item.song?.file_hash;
-      if (typeof hash === "string" && hash.length > 0) hashes.add(hash);
+      if (typeof hash === 'string' && hash.length > 0) {
+        hashes.add(hash);
+      }
     }
     return hashes;
   }, [snapshot?.queue]);
   const nextQueuedHash = useMemo(() => {
     const first = snapshot?.queue?.[0];
-    const hash = first?.song?.["file_hash"];
-    return typeof hash === "string" && hash.length > 0 ? hash : null;
+    const hash = first?.song?.['file_hash'];
+    return typeof hash === 'string' && hash.length > 0 ? hash : null;
   }, [snapshot?.queue]);
   const hostDecodeStatus = snapshot?.host_decode_status ?? null;
   const hostDecodeSongHash = snapshot?.host_decode_song_hash ?? null;
   const hostDecodeError = snapshot?.host_decode_error ?? null;
   const guidePct = Math.round((snapshot?.guide_volume ?? 0.3) * 100);
-  const playbackState = snapshot?.paused ? "Paused" : "Playing";
-  const monitorState = snapshot?.mic_monitoring ? "On" : "Off";
+  const playbackState = snapshot?.paused ? 'Paused' : 'Playing';
+  const monitorState = snapshot?.mic_monitoring ? 'On' : 'Off';
 
   const joinSession = () => {
     actions.join(pin, name.trim() || DEFAULT_JOIN_NAME, false);
@@ -230,6 +246,7 @@ export function KaraokeJoinPage() {
           transcript_source: null,
           search: null,
         },
+        sort: null,
         skip: 0,
         take: LIBRARY_TAKE,
       });
@@ -242,7 +259,9 @@ export function KaraokeJoinPage() {
   const handleSearch = async (e: FormEvent) => {
     e.preventDefault();
     const q = query.trim();
-    if (!q) return;
+    if (!q) {
+      return;
+    }
     setSearching(true);
     try {
       await loadLatestSongs();
@@ -254,7 +273,9 @@ export function KaraokeJoinPage() {
   const handleImportSearch = async (e: FormEvent) => {
     e.preventDefault();
     const q = importQuery.trim();
-    if (!q) return;
+    if (!q) {
+      return;
+    }
     setImportSearching(true);
     try {
       setImportResults(await downtifySearchSongs(q));
@@ -270,7 +291,9 @@ export function KaraokeJoinPage() {
     const songId = pendingKey(song);
     setDownloadingSongId(songId);
     setPendingImports((prev) => {
-      if (prev.some((entry) => entry.key === songId)) return prev;
+      if (prev.some((entry) => entry.key === songId)) {
+        return prev;
+      }
       return [
         ...prev,
         {
@@ -278,19 +301,19 @@ export function KaraokeJoinPage() {
           title: pendingTitle(song),
           artist: pendingArtist(song),
           song,
-          stage: { kind: "downloading" },
+          stage: { kind: 'downloading' },
         },
       ];
     });
     try {
       await downtifyQueueDownload(song);
-      toast.success("Queued in Downtify. Will auto-add to karaoke queue once analyzed.");
+      toast.success('Queued in Downtify. Will auto-add to karaoke queue once analyzed.');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       toast.error(`Queue failed: ${message}`);
       setPendingImports((prev) =>
         prev.map((entry) =>
-          entry.key === songId ? { ...entry, stage: { kind: "failed", message } } : entry,
+          entry.key === songId ? { ...entry, stage: { kind: 'failed', message } } : entry,
         ),
       );
     } finally {
@@ -299,23 +322,35 @@ export function KaraokeJoinPage() {
   };
 
   useEffect(() => {
-    if (results.length > 0 && query.trim().length === 0) return;
+    if (results.length > 0 && query.trim().length === 0) {
+      return;
+    }
     void loadLatestSongs();
   }, [loadLatestSongs, query, results.length]);
 
   const filteredResults = useMemo(() => {
     return results.filter((song) => {
-      if (libraryFilter === "analysed") return song.is_analyzed;
-      if (libraryFilter === "unanalysed") return !song.is_analyzed;
-      if (libraryFilter === "videos") return song.is_video;
+      if (libraryFilter === 'analysed') {
+        return song.is_analyzed;
+      }
+      if (libraryFilter === 'unanalysed') {
+        return !song.is_analyzed;
+      }
+      if (libraryFilter === 'videos') {
+        return song.is_video;
+      }
       return true;
     });
   }, [libraryFilter, results]);
 
   useEffect(() => {
-    if (catalogSongs.length === 0) return;
+    if (catalogSongs.length === 0) {
+      return;
+    }
     setPendingImports((prev) => {
-      if (prev.length === 0) return prev;
+      if (prev.length === 0) {
+        return prev;
+      }
       let changed = false;
       const next: PendingImport[] = prev.map((entry): PendingImport => {
         const normalizedTitle = normalize(entry.title);
@@ -323,48 +358,52 @@ export function KaraokeJoinPage() {
         const matched = catalogSongs.find((song) => {
           const t = normalize(song.title);
           const a = normalize(song.artist);
-          if (t !== normalizedTitle) return false;
-          if (!normalizedArtist) return true;
+          if (t !== normalizedTitle) {
+            return false;
+          }
+          if (!normalizedArtist) {
+            return true;
+          }
           return a.includes(normalizedArtist) || normalizedArtist.includes(a);
         });
         if (!matched) {
-          if (entry.stage.kind === "downloading") {
+          if (entry.stage.kind === 'downloading') {
             changed = true;
-            return { ...entry, stage: { kind: "waiting-library" as const } };
+            return { ...entry, stage: { kind: 'waiting-library' as const } };
           }
           return entry;
         }
 
         const analysisStatus = fullAnalysisEntries[matched.file_hash];
-        if (analysisStatus && typeof analysisStatus === "object" && "Analyzing" in analysisStatus) {
-          const pct = Math.round((analysisStatus as { Analyzing: number }).Analyzing);
-          if (entry.stage.kind !== "analyzing" || entry.stage.pct !== pct) {
+        if (analysisStatus && typeof analysisStatus === 'object' && 'Analyzing' in analysisStatus) {
+          const pct = Math.round(analysisStatus.Analyzing);
+          if (entry.stage.kind !== 'analyzing' || entry.stage.pct !== pct) {
             changed = true;
-            return { ...entry, stage: { kind: "analyzing" as const, pct } };
+            return { ...entry, stage: { kind: 'analyzing' as const, pct } };
           }
           return entry;
         }
-        if (analysisStatus && typeof analysisStatus === "object" && "Failed" in analysisStatus) {
-          const message = (analysisStatus as { Failed: string }).Failed;
-          if (entry.stage.kind !== "failed" || entry.stage.message !== message) {
+        if (analysisStatus && typeof analysisStatus === 'object' && 'Failed' in analysisStatus) {
+          const message = analysisStatus.Failed;
+          if (entry.stage.kind !== 'failed' || entry.stage.message !== message) {
             changed = true;
-            return { ...entry, stage: { kind: "failed" as const, message } };
+            return { ...entry, stage: { kind: 'failed' as const, message } };
           }
           return entry;
         }
         if (!matched.is_analyzed) {
-          if (entry.stage.kind !== "waiting-library") {
+          if (entry.stage.kind !== 'waiting-library') {
             changed = true;
-            return { ...entry, stage: { kind: "waiting-library" as const } };
+            return { ...entry, stage: { kind: 'waiting-library' as const } };
           }
           return entry;
         }
-        if (!queuedHashes.has(matched.file_hash) && entry.stage.kind !== "queued") {
-          actions.addToQueue(matched as unknown as Record<string, unknown>);
+        if (!queuedHashes.has(matched.file_hash) && entry.stage.kind !== 'queued') {
+          actions.addToQueue(matched);
         }
-        if (entry.stage.kind !== "queued") {
+        if (entry.stage.kind !== 'queued') {
           changed = true;
-          return { ...entry, stage: { kind: "queued" as const } };
+          return { ...entry, stage: { kind: 'queued' as const } };
         }
         return entry;
       });
@@ -373,7 +412,7 @@ export function KaraokeJoinPage() {
   }, [actions, catalogSongs, fullAnalysisEntries, queuedHashes]);
 
   const scrollToSection = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
@@ -382,8 +421,8 @@ export function KaraokeJoinPage() {
         <div id="join-overview" className="rounded-lg border border-border/60 p-4 scroll-mt-20">
           <h1 className="text-2xl font-semibold">Join Karaoke</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Status: {connected ? "Connected" : "Disconnected"} -{" "}
-            {me ? `Joined as ${me.display_name}` : "Not joined"}
+            Status: {connected ? 'Connected' : 'Disconnected'} -{' '}
+            {me ? `Joined as ${me.display_name}` : 'Not joined'}
           </p>
           <div className="mt-3 flex flex-col gap-2 md:flex-row">
             <Input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="Join code" />
@@ -392,7 +431,7 @@ export function KaraokeJoinPage() {
           </div>
           {snapshot && (
             <p className="mt-2 text-sm text-muted-foreground">
-              Current Song: {snapshot.current_song ?? "--"} | Queue: {snapshot.queue.length}
+              Current Song: {snapshot.current_song ?? '--'} | Queue: {snapshot.queue.length}
             </p>
           )}
           {snapshot && (
@@ -417,19 +456,19 @@ export function KaraokeJoinPage() {
           )}
           {nextQueuedHash && (
             <p className="mt-1 text-xs text-muted-foreground">
-              Host decode status:{" "}
+              Host decode status:{' '}
               {hostDecodeSongHash === nextQueuedHash
-                ? hostDecodeStatus === "warm"
-                  ? "Warm"
-                  : hostDecodeStatus === "warming"
-                    ? "Warming"
-                    : hostDecodeStatus === "failed"
-                      ? "Failed"
-                      : "Cold"
-                : "Cold"}
+                ? hostDecodeStatus === 'warm'
+                  ? 'Warm'
+                  : hostDecodeStatus === 'warming'
+                    ? 'Warming'
+                    : hostDecodeStatus === 'failed'
+                      ? 'Failed'
+                      : 'Cold'
+                : 'Cold'}
               {hostDecodeSongHash === nextQueuedHash && hostDecodeError
                 ? ` (${hostDecodeError})`
-                : ""}
+                : ''}
             </p>
           )}
         </div>
@@ -452,7 +491,7 @@ export function KaraokeJoinPage() {
                 className="w-full sm:w-auto"
                 disabled={!me || searching || !query.trim()}
               >
-                {searching ? <Loader2Icon className="size-4 animate-spin" /> : "Search"}
+                {searching ? <Loader2Icon className="size-4 animate-spin" /> : 'Search'}
               </Button>
               <Button
                 type="button"
@@ -460,7 +499,7 @@ export function KaraokeJoinPage() {
                 className="w-full sm:w-auto"
                 disabled={searching}
                 onClick={() => {
-                  setQuery("");
+                  setQuery('');
                   void loadLatestSongs();
                 }}
               >
@@ -472,8 +511,8 @@ export function KaraokeJoinPage() {
                 className="w-full sm:w-auto"
                 disabled={searching || (!query.trim() && !artistQuery.trim() && !selectedArtist)}
                 onClick={() => {
-                  setQuery("");
-                  setArtistQuery("");
+                  setQuery('');
+                  setArtistQuery('');
                   setSelectedArtist(null);
                   setResults([]);
                   void loadLatestSongs();
@@ -488,7 +527,7 @@ export function KaraokeJoinPage() {
               className="w-full sm:w-auto"
               onClick={() => setShowArtistSection((prev) => !prev)}
             >
-              {showArtistSection ? "Hide Artist Search" : "Show Artist Search"}
+              {showArtistSection ? 'Hide Artist Search' : 'Show Artist Search'}
             </Button>
             {showArtistSection && (
               <Input
@@ -530,10 +569,12 @@ export function KaraokeJoinPage() {
                         className="h-6 min-w-6 px-1 text-[10px] tracking-wide"
                         disabled={!enabled}
                         onClick={() => {
-                          if (!firstVisibleArtist) return;
+                          if (!firstVisibleArtist) {
+                            return;
+                          }
                           document
                             .getElementById(artistAnchorId(initial))
-                            ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                         }}
                       >
                         {initial}
@@ -554,7 +595,7 @@ export function KaraokeJoinPage() {
                         id={shouldAnchor && initial ? artistAnchorId(initial) : undefined}
                         type="button"
                         size="sm"
-                        variant={selectedArtist === artist ? "default" : "outline"}
+                        variant={selectedArtist === artist ? 'default' : 'outline'}
                         className="h-7 px-2 text-xs"
                         onClick={() => {
                           setSelectedArtist(artist);
@@ -574,38 +615,38 @@ export function KaraokeJoinPage() {
           )}
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Button
-              variant={libraryFilter === "all" ? "default" : "outline"}
+              variant={libraryFilter === 'all' ? 'default' : 'outline'}
               size="sm"
-              onClick={() => setLibraryFilter("all")}
+              onClick={() => setLibraryFilter('all')}
             >
               All
             </Button>
             <Button
-              variant={libraryFilter === "analysed" ? "default" : "outline"}
+              variant={libraryFilter === 'analysed' ? 'default' : 'outline'}
               size="sm"
-              onClick={() => setLibraryFilter("analysed")}
+              onClick={() => setLibraryFilter('analysed')}
             >
               Analysed
             </Button>
             <Button
-              variant={libraryFilter === "unanalysed" ? "default" : "outline"}
+              variant={libraryFilter === 'unanalysed' ? 'default' : 'outline'}
               size="sm"
-              onClick={() => setLibraryFilter("unanalysed")}
+              onClick={() => setLibraryFilter('unanalysed')}
             >
               Unanalysed
             </Button>
             <Button
-              variant={libraryFilter === "videos" ? "default" : "outline"}
+              variant={libraryFilter === 'videos' ? 'default' : 'outline'}
               size="sm"
-              onClick={() => setLibraryFilter("videos")}
+              onClick={() => setLibraryFilter('videos')}
             >
               Videos
             </Button>
           </div>
           <div className="mt-3 grid gap-2 max-h-[46vh] overflow-y-auto pr-1">
             {filteredResults.map((song) => {
-              const title = song.title || "Unknown title";
-              const artists = song.artist || "Unknown artist";
+              const title = song.title || 'Unknown title';
+              const artists = song.artist || 'Unknown artist';
               const inQueue = queuedHashes.has(song.file_hash);
               return (
                 <div
@@ -631,7 +672,7 @@ export function KaraokeJoinPage() {
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1">
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          {song.is_analyzed ? "Analysed" : "Unanalysed"}
+                          {song.is_analyzed ? 'Analysed' : 'Unanalysed'}
                         </span>
                         {song.is_video && (
                           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -651,9 +692,9 @@ export function KaraokeJoinPage() {
                     variant="outline"
                     className="shrink-0 self-start sm:self-auto"
                     disabled={!me || inQueue}
-                    onClick={() => actions.addToQueue(song as unknown as Record<string, unknown>)}
+                    onClick={() => actions.addToQueue(song)}
                   >
-                    {inQueue ? "Queued" : "Add"}
+                    {inQueue ? 'Queued' : 'Add'}
                   </Button>
                 </div>
               );
@@ -678,22 +719,22 @@ export function KaraokeJoinPage() {
               className="w-full sm:w-auto"
               disabled={!me || importSearching || !importQuery.trim()}
             >
-              {importSearching ? <Loader2Icon className="size-4 animate-spin" /> : "Search"}
+              {importSearching ? <Loader2Icon className="size-4 animate-spin" /> : 'Search'}
             </Button>
           </form>
           <div className="mt-3 grid gap-2 max-h-48 overflow-y-auto pr-1">
             {importResults.map((song) => {
               const songId =
-                typeof song.song_id === "string" && song.song_id.length > 0
+                typeof song.song_id === 'string' && song.song_id.length > 0
                   ? song.song_id
-                  : typeof song.url === "string" && song.url.length > 0
+                  : typeof song.url === 'string' && song.url.length > 0
                     ? song.url
                     : JSON.stringify(song);
               const title =
-                typeof song.name === "string" && song.name ? song.name : "Unknown title";
+                typeof song.name === 'string' && song.name ? song.name : 'Unknown title';
               const artists = Array.isArray(song.artists)
-                ? song.artists.join(", ")
-                : "Unknown artist";
+                ? song.artists.join(', ')
+                : 'Unknown artist';
               return (
                 <div
                   key={songId}
@@ -710,7 +751,7 @@ export function KaraokeJoinPage() {
                     disabled={!me || downloadingSongId === songId}
                     onClick={() => void queueDowntifyDownload(song)}
                   >
-                    {downloadingSongId === songId ? "Queueing..." : "Download"}
+                    {downloadingSongId === songId ? 'Queueing...' : 'Download'}
                   </Button>
                 </div>
               );
@@ -722,11 +763,11 @@ export function KaraokeJoinPage() {
               {downtifyActiveQueue.map((entry, idx) => {
                 const song = entry.song ?? {};
                 const title =
-                  typeof song.name === "string" && song.name.trim().length > 0
+                  typeof song.name === 'string' && song.name.trim().length > 0
                     ? song.name
-                    : "Unknown title";
+                    : 'Unknown title';
                 const progress =
-                  typeof entry.progress === "number" ? Math.round(entry.progress) : 0;
+                  typeof entry.progress === 'number' ? Math.round(entry.progress) : 0;
                 return (
                   <div key={`${title}-${idx}`} className="text-xs">
                     <div className="flex items-center justify-between gap-2">
@@ -761,11 +802,11 @@ export function KaraokeJoinPage() {
                     {entry.title} - {entry.artist}
                   </span>
                   <span className="shrink-0 text-muted-foreground">
-                    {entry.stage.kind === "downloading" && "Downloading"}
-                    {entry.stage.kind === "waiting-library" && "Waiting analysis"}
-                    {entry.stage.kind === "analyzing" && `Analyzing ${entry.stage.pct}%`}
-                    {entry.stage.kind === "queued" && "Added to queue"}
-                    {entry.stage.kind === "failed" && "Failed"}
+                    {entry.stage.kind === 'downloading' && 'Downloading'}
+                    {entry.stage.kind === 'waiting-library' && 'Waiting analysis'}
+                    {entry.stage.kind === 'analyzing' && `Analyzing ${entry.stage.pct}%`}
+                    {entry.stage.kind === 'queued' && 'Added to queue'}
+                    {entry.stage.kind === 'failed' && 'Failed'}
                   </span>
                 </div>
               ))}
@@ -776,7 +817,7 @@ export function KaraokeJoinPage() {
         <div id="join-controls" className="rounded-lg border border-border/60 p-4 scroll-mt-20">
           <h2 className="text-lg font-semibold">Shared Controls</h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Controls are currently {canControl ? "enabled" : "disabled"} for your role.
+            Controls are currently {canControl ? 'enabled' : 'disabled'} for your role.
           </p>
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 md:flex md:flex-wrap">
             <Button
@@ -785,13 +826,13 @@ export function KaraokeJoinPage() {
               disabled={!canControl}
               onClick={() => actions.patchPlayback({ paused: !(snapshot?.paused ?? false) })}
             >
-              {snapshot?.paused ? "Resume" : "Pause"}
+              {snapshot?.paused ? 'Resume' : 'Pause'}
             </Button>
             <Button
               variant="outline"
               className="w-full md:w-auto"
               disabled={!canControl}
-              onClick={() => actions.adminAction("next-song")}
+              onClick={() => actions.adminAction('next-song')}
             >
               Skip Song
             </Button>
@@ -799,7 +840,7 @@ export function KaraokeJoinPage() {
               variant="outline"
               className="w-full md:w-auto"
               disabled={!canControl}
-              onClick={() => actions.adminAction("skip-intro")}
+              onClick={() => actions.adminAction('skip-intro')}
             >
               Skip Intro
             </Button>
@@ -807,7 +848,7 @@ export function KaraokeJoinPage() {
               variant="outline"
               className="w-full md:w-auto"
               disabled={!canControl}
-              onClick={() => actions.adminAction("skip-outro")}
+              onClick={() => actions.adminAction('skip-outro')}
             >
               Skip Outro
             </Button>
@@ -917,7 +958,7 @@ export function KaraokeJoinPage() {
             size="sm"
             variant="outline"
             className="w-full"
-            onClick={() => scrollToSection("join-overview")}
+            onClick={() => scrollToSection('join-overview')}
           >
             Join
           </Button>
@@ -925,7 +966,7 @@ export function KaraokeJoinPage() {
             size="sm"
             variant="outline"
             className="w-full"
-            onClick={() => scrollToSection("join-search")}
+            onClick={() => scrollToSection('join-search')}
           >
             Search
           </Button>
@@ -933,7 +974,7 @@ export function KaraokeJoinPage() {
             size="sm"
             variant="outline"
             className="w-full"
-            onClick={() => scrollToSection("join-import")}
+            onClick={() => scrollToSection('join-import')}
           >
             Import
           </Button>
@@ -941,7 +982,7 @@ export function KaraokeJoinPage() {
             size="sm"
             variant="outline"
             className="w-full"
-            onClick={() => scrollToSection("join-controls")}
+            onClick={() => scrollToSection('join-controls')}
           >
             Controls
           </Button>
@@ -949,7 +990,7 @@ export function KaraokeJoinPage() {
             size="sm"
             variant="outline"
             className="w-full"
-            onClick={() => scrollToSection("join-queue")}
+            onClick={() => scrollToSection('join-queue')}
           >
             Queue
           </Button>

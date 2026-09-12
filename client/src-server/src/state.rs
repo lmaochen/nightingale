@@ -1,16 +1,22 @@
 use std::sync::Arc;
 
+use app_core::{PlaybackQueue, PlaybackSessionStore};
+
 use crate::events::EventBus;
 use crate::jukebox::JukeboxStore;
 
 #[derive(Clone)]
-pub struct AppState {
+pub(crate) struct AppState {
     pub events: Arc<EventBus>,
     pub jukebox: Arc<JukeboxStore>,
+    pub playback_queue: Arc<PlaybackQueue>,
+    pub playback_sessions: Arc<PlaybackSessionStore>,
+    pub data_path_pinned: bool,
+    pub library_pinned: bool,
 }
 
 impl AppState {
-    pub fn new() -> Self {
+    pub(crate) fn new(data_path_pinned: bool, library_pinned: bool) -> Self {
         let config = app_core::AppConfig::load();
         Self {
             events: Arc::new(EventBus::new()),
@@ -20,6 +26,10 @@ impl AppState {
                 config.karaoke_allow_guest_controls(),
                 config.guide_volume.unwrap_or(0.3),
             )),
+            playback_queue: Arc::new(PlaybackQueue::default()),
+            playback_sessions: Arc::new(PlaybackSessionStore::default()),
+            data_path_pinned,
+            library_pinned,
         }
     }
 }

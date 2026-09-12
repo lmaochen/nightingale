@@ -1,8 +1,8 @@
 use app_core::{
     ensure_mp3_stems_ready_payload, load_lyrics_file, save_lyrics_and_realign,
     search_lrclib_for_hash, shift_key_done_payload, shift_tempo_done_payload, AnalysisQueue,
-    AppConfig, CacheStats, LibraryMenuFilters, LibraryMenuItems, LibrarySource, LoadSongsParams,
-    PixabayVideoDownloaded, ProfileStore, SongsStore,
+    AppConfig, CacheStats, LibraryMenuItems, LibrarySource, LoadSongsParams,
+    PixabayVideoDownloaded, PlaybackSession, ProfileStore, SongTarget, SongsStore,
 };
 use axum::{
     extract::{Path as AxumPath, State},
@@ -17,7 +17,7 @@ use crate::events::EventBus;
 use crate::state::AppState;
 
 /// HTTP error wrapper. JSON body matches what `webInvoke` reads on non-2xx.
-pub struct ApiError(pub StatusCode, pub String);
+pub(crate) struct ApiError(pub StatusCode, pub String);
 
 impl ApiError {
     fn bad_request(msg: impl Into<String>) -> Self {
@@ -35,20 +35,22 @@ impl IntoResponse for ApiError {
     }
 }
 
-pub type CmdResult = Result<Value, ApiError>;
+pub(crate) type CmdResult = Result<Value, ApiError>;
 
 /// Generic dispatcher that mirrors Tauri's `generate_handler!` table.
-pub async fn handle_cmd(
+pub(crate) async fn handle_cmd(
     State(state): State<AppState>,
     AxumPath(name): AxumPath<String>,
     body: Option<Json<Value>>,
 ) -> Result<Json<Value>, ApiError> {
     let payload = body.map(|Json(v)| v).unwrap_or(Value::Null);
-    let value = dispatch(state.events.clone(), &name, payload).await?;
+    let value = dispatch(state, &name, payload).await?;
     Ok(Json(value))
 }
 
-async fn dispatch(events: std::sync::Arc<EventBus>, name: &str, payload: Value) -> CmdResult {
+async fn dispatch(state: AppState, name: &str, payload: Value) -> CmdResult {
+    let events = state.events.clone();
+
     match name {
         // ── Init/window stubs ────────────────────────────────────────────
         "frontend_ready" | "window_immersive" | "minimize_window" => Ok(Value::Null),
@@ -106,6 +108,65 @@ async fn dispatch(events: std::sync::Arc<EventBus>, name: &str, payload: Value) 
             let mut store = ProfileStore::load();
             store.add_score(&args.song_hash, args.score);
             Ok(Value::Null)
+        }
+
+        // ── Playback queue ───────────────────────────────────────────────
+        "load_playback_queue" => {
+            let entries = state.playback_queue.entries().map_err(ApiError::internal)?;
+            Ok(serde_json::to_value(entries).map_err(serde_err)?)
+        }
+        "add_playback_queue_entry" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args {
+                file_hash: String,
+                tempo: f64,
+                key_offset: i32,
+            }
+            let args: Args = deserialize(payload)?;
+            let entries = state
+                .playback_queue
+                .add(&args.file_hash, args.tempo, args.key_offset)
+                .map_err(ApiError::bad_request)?;
+            events.emit("playback-queue-changed", &entries);
+            Ok(serde_json::to_value(entries).map_err(serde_err)?)
+        }
+        "remove_playback_queue_entry" => {
+            #[derive(Deserialize)]
+            struct Args {
+                id: String,
+            }
+            let args: Args = deserialize(payload)?;
+            let entries = state
+                .playback_queue
+                .remove(&args.id)
+                .map_err(ApiError::internal)?;
+            events.emit("playback-queue-changed", &entries);
+            Ok(serde_json::to_value(entries).map_err(serde_err)?)
+        }
+        "clear_playback_queue" => {
+            let entries = state.playback_queue.clear().map_err(ApiError::internal)?;
+            events.emit("playback-queue-changed", &entries);
+            Ok(serde_json::to_value(entries).map_err(serde_err)?)
+        }
+
+        // ── Playback session ─────────────────────────────────────────────
+        "load_playback_session" => {
+            let session = state.playback_sessions.load().map_err(ApiError::internal)?;
+            Ok(serde_json::to_value(session).map_err(serde_err)?)
+        }
+        "save_playback_session" => {
+            #[derive(Deserialize)]
+            struct Args {
+                session: PlaybackSession,
+            }
+            let args: Args = deserialize(payload)?;
+            let session = state
+                .playback_sessions
+                .save(args.session)
+                .map_err(ApiError::internal)?;
+            events.emit("playback-session-changed", &session);
+            Ok(serde_json::to_value(session).map_err(serde_err)?)
         }
 
         // ── Scanner ──────────────────────────────────────────────────────
@@ -174,10 +235,11 @@ async fn dispatch(events: std::sync::Arc<EventBus>, name: &str, payload: Value) 
                 client_id: Option<String>,
             }
             let args: Args = deserialize(payload)?;
-            let result = tokio::task::spawn_blocking(move || app_core::plex_begin_pin(args.client_id))
-                .await
-                .map_err(blocking_task_err)?
-                .map_err(|error| ApiError::bad_request(error.to_string()))?;
+            let result =
+                tokio::task::spawn_blocking(move || app_core::plex_begin_pin(args.client_id))
+                    .await
+                    .map_err(blocking_task_err)?
+                    .map_err(|error| ApiError::bad_request(error.to_string()))?;
             Ok(serde_json::to_value(result).map_err(serde_err)?)
         }
         "plex_poll_pin" => {
@@ -228,6 +290,18 @@ async fn dispatch(events: std::sync::Arc<EventBus>, name: &str, payload: Value) 
             let args: Args = deserialize(payload)?;
             Ok(serde_json::to_value(SongsStore::load(&args.params)).map_err(serde_err)?)
         }
+        "load_songs_by_hashes" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args {
+                file_hashes: Vec<String>,
+            }
+            let args: Args = deserialize(payload)?;
+            Ok(
+                serde_json::to_value(SongsStore::load_by_hashes(&args.file_hashes))
+                    .map_err(serde_err)?,
+            )
+        }
         "load_songs_meta" => Ok(serde_json::to_value(SongsStore::load_meta()).map_err(serde_err)?),
         "load_analysis_queue" => {
             Ok(serde_json::to_value(AnalysisQueue::load()).map_err(serde_err)?)
@@ -267,19 +341,17 @@ async fn dispatch(events: std::sync::Arc<EventBus>, name: &str, payload: Value) 
         }
 
         // ── Analyzer ─────────────────────────────────────────────────────
-        "enqueue_one" => {
-            let args: FileHashArgs = deserialize(payload)?;
-            app_core::enqueue_one(&args.file_hash);
-            Ok(Value::Null)
+        "enqueue" => {
+            let args: SongTargetArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::enqueue(args.target).map_err(ApiError::internal)?,
+            ))
         }
-        "enqueue_all" => {
-            #[derive(Deserialize)]
-            struct Args {
-                filters: LibraryMenuFilters,
-            }
-            let args: Args = deserialize(payload)?;
-            app_core::enqueue_all(&args.filters);
-            Ok(Value::Null)
+        "cancel_analysis" => {
+            let args: SongTargetArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::cancel_analysis(args.target).map_err(ApiError::internal)?,
+            ))
         }
         "reanalyze_all" => {
             #[derive(Deserialize)]
@@ -293,43 +365,44 @@ async fn dispatch(events: std::sync::Arc<EventBus>, name: &str, payload: Value) 
             Ok(Value::Null)
         }
         "delete_song_cache" => {
-            let args: FileHashArgs = deserialize(payload)?;
-            app_core::delete_cache(&args.file_hash);
-            Ok(Value::Null)
+            let args: SongTargetArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::delete_cache(args.target).map_err(ApiError::internal)?,
+            ))
         }
         "reanalyze_transcript" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Args {
-                file_hash: String,
-                #[serde(default)]
-                language: Option<String>,
-            }
-            let args: Args = deserialize(payload)?;
-            app_core::reanalyze_transcript(&args.file_hash, args.language);
-            Ok(Value::Null)
+            let args: SongTargetLanguageArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::reanalyze_transcript(args.target, args.language)
+                    .map_err(ApiError::internal)?,
+            ))
         }
         "reanalyze_full" => {
-            let args: FileHashArgs = deserialize(payload)?;
-            app_core::reanalyze_full(&args.file_hash);
-            Ok(Value::Null)
+            let args: SongTargetArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::reanalyze_full(args.target).map_err(ApiError::internal)?,
+            ))
         }
         "realign" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Args {
-                file_hash: String,
-                #[serde(default)]
-                language: Option<String>,
-            }
-            let args: Args = deserialize(payload)?;
-            app_core::realign(&args.file_hash, args.language);
-            Ok(Value::Null)
+            let args: SongTargetLanguageArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::realign(args.target, args.language).map_err(ApiError::internal)?,
+            ))
         }
         "reanalyze_force_transcribe" => {
-            let args: FileHashArgs = deserialize(payload)?;
-            app_core::reanalyze_force_transcribe(&args.file_hash);
-            Ok(Value::Null)
+            let args: SongTargetArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::reanalyze_force_transcribe(args.target).map_err(ApiError::internal)?,
+            ))
+        }
+        "refresh_metadata" => {
+            let args: SongTargetArgs = deserialize(payload)?;
+            let count =
+                tokio::task::spawn_blocking(move || app_core::refresh_metadata(args.target))
+                    .await
+                    .map_err(|e| ApiError::internal(e.to_string()))?
+                    .map_err(ApiError::internal)?;
+            Ok(Value::from(count))
         }
         "shift_key" => shift_key_cmd(events, payload),
         "shift_tempo" => shift_tempo_cmd(events, payload),
@@ -417,7 +490,7 @@ async fn dispatch(events: std::sync::Arc<EventBus>, name: &str, payload: Value) 
 
         // ── Vendor ───────────────────────────────────────────────────────
         "is_ready" => Ok(Value::Bool(app_core::is_ready())),
-        "trigger_setup" => crate::commands::vendor::trigger_setup(events, payload),
+        "trigger_setup" => vendor::trigger_setup(events, payload),
 
         // ── Mic (browser-side; no server-side state) ────────────────────
         "list_microphones" => Ok(Value::Array(vec![])),
@@ -455,6 +528,18 @@ struct FileHashArgs {
 }
 
 #[derive(Deserialize)]
+struct SongTargetArgs {
+    target: SongTarget,
+}
+
+#[derive(Deserialize)]
+struct SongTargetLanguageArgs {
+    target: SongTarget,
+    #[serde(default)]
+    language: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct SaveConfigArgs {
     config: AppConfig,
 }
@@ -464,7 +549,9 @@ fn save_config_cmd(payload: Value) -> CmdResult {
     let was_auto_analyze = AppConfig::load().auto_analyze();
     config.save();
     if config.auto_analyze() && !was_auto_analyze {
-        app_core::enqueue_all(&app_core::LibraryMenuFilters::default());
+        let _ = app_core::enqueue(SongTarget::Filter {
+            filters: app_core::LibraryMenuFilters::default(),
+        });
     }
     // Web mode has no server-side cpal monitor stream, so `mic_monitor_gain`
     // is consumed entirely by the browser's monitor GainNode.
@@ -538,4 +625,4 @@ fn fetch_pixabay_videos_cmd(events: std::sync::Arc<EventBus>, payload: Value) ->
     Ok(json!(cached))
 }
 
-pub mod vendor;
+pub(crate) mod vendor;

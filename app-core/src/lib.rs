@@ -10,6 +10,8 @@ mod lrc;
 mod lyrics;
 pub mod media_server;
 mod playback;
+mod playback_queue;
+mod playback_session;
 mod profile;
 mod scanner;
 mod secret;
@@ -20,12 +22,14 @@ mod vendor;
 mod vendor_scripts;
 
 pub use analyzer::{
-    AnalysisQueue, delete_cache, enqueue_all, enqueue_one, realign, reanalyze_all,
-    reanalyze_force_transcribe, reanalyze_full, reanalyze_transcript, shutdown_server,
+    AnalysisQueue, cancel_analysis, delete_cache, enqueue, realign, reanalyze_all,
+    reanalyze_force_transcribe, reanalyze_full, reanalyze_transcript, refresh_metadata,
+    shutdown_server,
 };
 pub use cache::{
     CacheDir, CachePaths, CacheStats, cache_roots, change_app_data_path, clear_models,
     clear_videos, default_nightingale_dir, nightingale_dir, normalized_target_path, same_path,
+    set_default_data_path,
 };
 pub use config::{AppConfig, LibrarySource};
 pub use downtify::{
@@ -34,7 +38,10 @@ pub use downtify::{
 };
 pub use library_db::{init_library, library_db_path};
 pub use library_menu::{LibraryMenuItem, LibraryMenuItems, load_library_menu_items};
-pub use library_model::{LibraryMenuFilters, LoadSongsParams, SongsMeta, SongsStore};
+pub use library_model::{
+    LibraryMenuFilters, LoadSongsParams, SongSort, SongSortColumn, SongTarget, SongsMeta,
+    SongsStore, SortDirection,
+};
 pub use lyrics::{
     LrclibCandidate, LyricsFile, apply_timed_lyrics, load_lyrics_file, provide_lrc,
     save_lyrics_and_realign, search_lrclib_for_hash,
@@ -51,9 +58,11 @@ pub use playback::{
     shift_tempo_done_payload,
     warm_server_pcm_cache_background, warm_stems_cache_background,
 };
+pub use playback_queue::{PlaybackQueue, PlaybackQueueEntry};
+pub use playback_session::{PlaybackSession, PlaybackSessionStore};
 pub use profile::ProfileStore;
 pub use scanner::start_scan;
-pub use song::SongOrigin;
+pub use song::{Song, SongOrigin};
 pub use source::{
     JellyfinAuth, JellyfinSource, MediaSource, NavidromeAuth, NavidromeSource, PlexAuth,
     PlexSource, SourceKind, active_source,
@@ -97,7 +106,9 @@ pub fn startup() -> Result<(), String> {
     scanner::ensure_downtify_queue_loop();
 
     if AppConfig::load().auto_analyze() {
-        analyzer::enqueue_all(&LibraryMenuFilters::default());
+        let _ = enqueue(SongTarget::Filter {
+            filters: LibraryMenuFilters::default(),
+        });
     }
 
     Ok(())

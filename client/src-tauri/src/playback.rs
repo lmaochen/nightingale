@@ -4,51 +4,51 @@ use app_core::{
 use tauri::{AppHandle, Emitter};
 
 #[tauri::command]
-pub fn load_transcript(file_hash: String) -> Result<serde_json::Value, String> {
+pub(crate) fn load_transcript(file_hash: String) -> Result<serde_json::Value, String> {
     app_core::load_transcript(&file_hash).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn get_audio_paths(file_hash: String) -> AudioPaths {
+pub(crate) fn get_audio_paths(file_hash: String) -> AudioPaths {
     app_core::get_audio_paths(&file_hash)
 }
 
 #[tauri::command]
-pub fn get_audio_paths_client_mp3(file_hash: String) -> AudioPaths {
+pub(crate) fn get_audio_paths_client_mp3(file_hash: String) -> AudioPaths {
     app_core::get_audio_paths_client_mp3(&file_hash)
 }
 
 #[tauri::command]
-pub fn ensure_mp3_stems(app: AppHandle, file_hash: String) {
+pub(crate) fn ensure_mp3_stems(app: AppHandle, file_hash: String) {
     std::thread::spawn(move || {
         let _ = app.emit("stems-ready", ensure_mp3_stems_ready_payload(file_hash));
     });
 }
 
 #[tauri::command]
-pub fn warm_stems_cache() -> bool {
+pub(crate) fn warm_stems_cache() -> bool {
     app_core::warm_stems_cache_background()
 }
 
 #[tauri::command]
-pub fn warm_server_pcm_cache() -> bool {
+pub(crate) fn warm_server_pcm_cache() -> bool {
     app_core::warm_server_pcm_cache_background()
 }
 
 #[tauri::command]
-pub fn get_playback_warmup_status() -> PlaybackWarmupStatus {
+pub(crate) fn get_playback_warmup_status() -> PlaybackWarmupStatus {
     app_core::playback_warmup_status()
 }
 
 #[tauri::command]
-pub fn ensure_playable_source_video(file_hash: String) -> Option<String> {
+pub(crate) fn ensure_playable_source_video(file_hash: String) -> Option<String> {
     app_core::ensure_playable_source_video(&file_hash)
         .ok()
         .flatten()
 }
 
 #[tauri::command]
-pub fn fetch_pixabay_videos(app: AppHandle, flavor: String) -> Vec<String> {
+pub(crate) fn fetch_pixabay_videos(app: AppHandle, flavor: String) -> Vec<String> {
     let cached = app_core::get_cached_pixabay_videos(&flavor);
 
     let flavor_clone = flavor.clone();

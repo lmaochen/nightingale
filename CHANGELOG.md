@@ -13,6 +13,59 @@ below.
 
 ## [Unreleased]
 
+### Fixes
+
+- Analysis status sorting now orders ready songs by the transcript source shown in their status badge.
+
+## [1.2.0] - 2026-09-02
+
+### Features
+
+- Added a playback queue to the song browser with a queue count, compact next-up sidebar, per-song removal, confirmed queue clearing, and keyboard and gamepad navigation.
+- Added Session playback mode, which opens playback in a dedicated desktop window or browser tab while the menu remains available for live queue management.
+- Playback settings now have a dedicated tab with a proportional live preview, lyric placement controls, and 50–250% lyric and pitch-graph scaling (100% by default).
+- Added bulk song actions and a Refresh Metadata action for reloading metadata from the library source.
+- Queued or in-progress song analysis can now be cancelled per song or in bulk across filtered songs.
+- Added compact sortable song-table headers with persisted multi-level priorities, immediate list reordering, displayed-duration tie-breaking, and stable duplicate-file rendering.
+
+### Improvements
+
+- Source setup now warns that changing the data source clears the current library and its analysis state, with confirmation before choosing a replacement folder.
+- Leaderboard entries now show when each score was achieved beneath the profile name.
+- Long gaps between lyric lines now show a compact countdown beneath the song details, while the circular three-second countdown bubble stays beside the lyric line as the next line approaches. The next lyric block is no longer previewed across an instrumental break.
+- Changed "AI generated" to "AI transcribed" in the song list.
+- Added Windows ASIO microphone support and a microphone recording/playback test in Settings.
+- Analyzer setup now installs the released `transformers` 5.13+ package instead of cloning a pinned Git commit.
+
+### Fixes
+
+- Analyzer setup now keeps WhisperX on a release compatible with `transformers` 5, preventing Windows lyrics analysis failures in pyannote.
+- Video files now use audio-stream title metadata, preventing subtitle titles from replacing song names.
+- The lyrics editor now allows re-aligning analyzed songs without requiring a lyrics change.
+- Empty transcription results now finish without attempting forced alignment.
+
+### Documentation
+
+- Updated the website and user guide for the v1.2.0 queue, Session mode, playback customization, bulk library actions, and multi-level sorting.
+
+## [1.1.0] - 2026-08-14
+
+### Features
+
+- Leaderboards — open a global top-10 ranking across every profile and song from the profile menu, or open a song-specific leaderboard to compare each profile's personal best. Scored songs expose the per-song board directly from their details panel.
+- Personal-best ratings — song cards, table rows, and song details now show the active profile's best score as a five-star rating, with the exact score available on hover.
+
+### Improvements
+
+- Instant key and tempo controls — stepper changes are now staged immediately, then prepared together when playback starts. The Play button shows preparation progress and enters playback only after the adjusted audio is ready.
+- Prebuilt Docker distribution — release tooling can publish multi-architecture CPU images and CUDA images to Docker Hub and GHCR. The Docker quick start now uses the published image, a persistent named data volume, and host port `64448`, while local builds remain supported.
+- Theme-aware scrollbars — scrollable app surfaces now use compact scrollbar colors that follow the active light or dark theme.
+
+### Fixes
+
+- Setup errors now wrap and scroll within the modal instead of overflowing the dialog.
+- UVR stem separation now converts source audio to WAV before loading it, preventing failures on input formats the separator cannot read directly.
+
 ## [1.0.0] - 2026-07-25
 
 🎉 **Nightingale 1.0 is here!** Reaching this milestone means a great deal to me. I'm incredibly proud of the app Nightingale has become and grateful to everyone who has tried it, shared feedback, reported issues, contributed, or simply cheered the project on. Thank you for being part of the journey — I hope you enjoy this release as much as I've enjoyed building it.
