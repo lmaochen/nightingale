@@ -6,7 +6,7 @@
  * presentational tree that consumes the playback contexts via hooks.
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 
 import type { PlaybackOptions, PlaybackProgress } from '@/bridge/playback-remote';
 import type { PlaybackPlayer } from '@/bridge/playback-session';
@@ -38,6 +38,11 @@ import {
   usePlaybackRemoteControls,
   usePlaybackRemotePublisher,
 } from '@/features/playback/hooks/use-playback-remote-controls';
+import {
+  clampPlaybackScale,
+  PLAYBACK_SCALE_MAX,
+  PLAYBACK_SCALE_MIN,
+} from '@/features/playback/lib/display-scale';
 import { playbackActions, playbackExitLabelKey } from '@/features/playback/lib/playback-actions';
 import { FLAVORS, videoFlavorLabel } from '@/features/playback/lib/video-flavor';
 import {
@@ -53,6 +58,10 @@ import {
 } from '@/features/playback/providers';
 import { usePlaybackStartupState } from '@/features/playback/providers/playback-startup-context';
 import { findCurrentSegment, lyricGapSkipTarget } from '@/features/playback/utils/lyrics-gap';
+import {
+  LYRICS_HORIZONTAL_POSITIONS,
+  LYRICS_VERTICAL_POSITIONS,
+} from '@/features/settings/components/constants';
 import { t } from '@/i18n';
 import type { AppConfig } from '@/types/AppConfig';
 import type { Song } from '@/types/Song';
@@ -131,16 +140,11 @@ function PlaybackLayout({
     lyricsRomanizationMode,
   } = displaySettings(config);
   const hudPosition = lyricsVerticalPosition === 'top' ? 'bottom' : 'top';
-  const ticker = useMemo(() => {
-    if (!booth) {
-      return null;
-    }
-    return lyricsVerticalPosition === 'bottom' ? (
-      <PartyTicker singer={singer} className="w-full shrink-0 self-center" />
-    ) : (
-      <PartyTicker singer={singer} className="absolute inset-x-4 bottom-8 z-20 mx-auto" />
-    );
-  }, [booth, lyricsVerticalPosition, singer]);
+  const tickerClassName =
+    lyricsVerticalPosition === 'bottom'
+      ? 'w-full shrink-0 self-center'
+      : 'absolute inset-x-4 bottom-8 z-20 mx-auto';
+  const ticker = booth ? <PartyTicker singer={singer} className={tickerClassName} /> : null;
   const sessionWindowControls = sessionPlayback && isTauri;
   const performanceMode = config?.playback_performance_mode ?? false;
   const showPitchGraph = (config?.playback_show_pitch_graph ?? true) && !performanceMode;
@@ -250,6 +254,19 @@ function PlaybackLayout({
     flavors: FLAVORS.map((flavor) => ({ key: flavor, label: videoFlavorLabel(flavor) })),
     flavorKey: videoFlavor,
     flavorAvailable: isPixabayTheme(theme),
+    lyricsVertical: LYRICS_VERTICAL_POSITIONS.map(({ value, label }) => ({
+      key: value,
+      label: t(label),
+    })),
+    lyricsVerticalKey: lyricsVerticalPosition,
+    lyricsHorizontal: LYRICS_HORIZONTAL_POSITIONS.map(({ value, label }) => ({
+      key: value,
+      label: t(label),
+    })),
+    lyricsHorizontalKey: lyricsHorizontalPosition,
+    lyricsScale: clampPlaybackScale(lyricsScale),
+    lyricsScaleMin: PLAYBACK_SCALE_MIN,
+    lyricsScaleMax: PLAYBACK_SCALE_MAX,
   };
 
   usePlaybackRemotePublisher(readProgress, remoteOptions, subscribe);
@@ -288,6 +305,15 @@ function PlaybackLayout({
         return;
       case 'select-flavor':
         themeActions.selectFlavor(control.key);
+        return;
+      case 'select-lyrics-vertical':
+        persistConfig({ lyrics_vertical_position: control.key });
+        return;
+      case 'select-lyrics-horizontal':
+        persistConfig({ lyrics_horizontal_position: control.key });
+        return;
+      case 'set-lyrics-scale':
+        persistConfig({ lyrics_scale: clampPlaybackScale(control.scale) });
         return;
     }
   });

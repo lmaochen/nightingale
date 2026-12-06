@@ -484,6 +484,7 @@
   "remote.queue.clearSearch": "清除搜索",
   "remote.queue.count": "队列中 {{value1}} 首",
   "remote.queue.guide": "导唱",
+  "remote.queue.lyricsSizePercent": "歌词大小 {{percent}}%",
   "remote.queue.monitoring": "监听",
   "remote.queue.settings": "播放设置",
   "remote.queue.noResults": "未找到歌曲。",

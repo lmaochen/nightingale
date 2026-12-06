@@ -1,7 +1,7 @@
 import { ChevronDownIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import type { PlaybackControl, PlaybackOptions } from '@/bridge/playback-remote';
+import type { PlaybackControl, PlaybackOptions, RemoteOption } from '@/bridge/playback-remote';
 import { t } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import {
@@ -23,6 +23,8 @@ import { cn } from '@/shared/utils/cn';
 const GUIDE_MIN = 0;
 const GUIDE_MAX = 100;
 const GUIDE_STEP = 5;
+const PERCENT = 100;
+const LYRICS_SCALE_STEP = 5;
 
 // Toggle state reads from the label; the button itself stays secondary and small.
 const TOGGLE_CLASS = 'h-9 px-3 text-xs aria-pressed:bg-accent aria-pressed:text-accent-foreground';
@@ -69,6 +71,105 @@ function GuideControl({
         }
       />
     </ControlRow>
+  );
+}
+
+function LyricsScaleControl({
+  options,
+  onControl,
+}: {
+  options: PlaybackOptions;
+  onControl: (control: PlaybackControl) => void;
+}) {
+  const [draft, setDraft] = useState<{ percent: number; base: number } | null>(null);
+  const hostPercent = Math.round(options.lyricsScale * PERCENT);
+  const percent =
+    draft !== null && draft.base === options.lyricsScale ? draft.percent : hostPercent;
+
+  return (
+    <ControlRow label={t('remote.queue.lyricsSizePercent', { percent })}>
+      <Slider
+        className="py-3.5 [&_[data-slot=slider-thumb]]:size-5"
+        min={Math.round(options.lyricsScaleMin * PERCENT)}
+        max={Math.round(options.lyricsScaleMax * PERCENT)}
+        step={LYRICS_SCALE_STEP}
+        value={[percent]}
+        aria-label={t('settings.lyricsScale')}
+        onValueChange={(value) =>
+          setDraft({ percent: value[0] ?? hostPercent, base: options.lyricsScale })
+        }
+        onValueCommit={(value) =>
+          onControl({ type: 'set-lyrics-scale', scale: (value[0] ?? hostPercent) / PERCENT })
+        }
+      />
+    </ControlRow>
+  );
+}
+
+function OptionSelect({
+  label,
+  value,
+  options,
+  disabled,
+  onSelect,
+}: {
+  label: string;
+  value: string;
+  options: readonly RemoteOption[];
+  disabled?: boolean;
+  onSelect: (key: string) => void;
+}) {
+  return (
+    <ControlRow label={label}>
+      <Select value={value} disabled={disabled} onValueChange={onSelect}>
+        <SelectTrigger className="h-12 w-full min-w-0 text-sm" aria-label={label}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {options.map((option) => (
+              <SelectItem key={option.key} value={option.key}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </ControlRow>
+  );
+}
+
+function LyricsControls({
+  options,
+  onControl,
+}: {
+  options: PlaybackOptions;
+  onControl: (control: PlaybackControl) => void;
+}) {
+  return (
+    <>
+      {options.lyricsVertical.length > 0 ? (
+        <OptionSelect
+          label={t('settings.lyricsVerticalPosition')}
+          value={options.lyricsVerticalKey}
+          options={options.lyricsVertical}
+          onSelect={(key) => onControl({ type: 'select-lyrics-vertical', key })}
+        />
+      ) : null}
+
+      {options.lyricsHorizontal.length > 0 ? (
+        <OptionSelect
+          label={t('settings.lyricsHorizontalPosition')}
+          value={options.lyricsHorizontalKey}
+          options={options.lyricsHorizontal}
+          onSelect={(key) => onControl({ type: 'select-lyrics-horizontal', key })}
+        />
+      ) : null}
+
+      {options.lyricsScaleMax > options.lyricsScaleMin ? (
+        <LyricsScaleControl options={options} onControl={onControl} />
+      ) : null}
+    </>
   );
 }
 
@@ -156,46 +257,22 @@ export function RemotePlaybackSettings({
           </ControlRow>
         ) : null}
 
-        <ControlRow label={t('playback.playbackHud.theme')}>
-          <Select
-            value={options.themeKey}
-            onValueChange={(key) => onControl({ type: 'select-theme', key })}
-          >
-            <SelectTrigger className="h-12 w-full min-w-0 text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {options.themes.map((theme) => (
-                  <SelectItem key={theme.key} value={theme.key}>
-                    {theme.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </ControlRow>
+        <OptionSelect
+          label={t('playback.playbackHud.theme')}
+          value={options.themeKey}
+          options={options.themes}
+          onSelect={(key) => onControl({ type: 'select-theme', key })}
+        />
 
-        <ControlRow label={t('playback.playbackHud.flavor')}>
-          <Select
-            value={options.flavorKey}
-            disabled={!options.flavorAvailable}
-            onValueChange={(key) => onControl({ type: 'select-flavor', key })}
-          >
-            <SelectTrigger className="h-12 w-full min-w-0 text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {options.flavors.map((flavor) => (
-                  <SelectItem key={flavor.key} value={flavor.key}>
-                    {flavor.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </ControlRow>
+        <OptionSelect
+          label={t('playback.playbackHud.flavor')}
+          value={options.flavorKey}
+          options={options.flavors}
+          disabled={!options.flavorAvailable}
+          onSelect={(key) => onControl({ type: 'select-flavor', key })}
+        />
+
+        <LyricsControls options={options} onControl={onControl} />
       </CollapsibleContent>
 
       <CollapsibleTrigger asChild>

@@ -5,6 +5,8 @@ import {
   PITCH_WINDOW_SAMPLES,
   REFERENCE_CLARITY_THRESHOLD,
   REFERENCE_LOUD_RMS_QUANTILE,
+  REFERENCE_LYRIC_LEAD_SEC,
+  REFERENCE_LYRIC_TAIL_SEC,
   REFERENCE_MAX_STEP_SEMITONES,
   REFERENCE_MIN_RUN_SEC,
   REFERENCE_OCTAVE_CONTEXT_SEC,
@@ -124,6 +126,36 @@ export function analyzeReferencePitches(vocals: AudioBuffer): ReferencePitchTrac
     intervalSec,
     singableTime: voiced.length * intervalSec,
     octaveAnchorSemitone: median(voiced),
+  };
+}
+
+export type SungSpan = { start: number; end: number };
+
+/**
+ * Keeps guide notes only around lyric lines. Outside them a vocal stem holds
+ * instrument bleed at most, which would otherwise show up as notes to sing.
+ * Without lyric lines the track is returned unchanged.
+ */
+export function keepSungSpans(
+  track: ReferencePitchTrack,
+  spans: readonly SungSpan[],
+): ReferencePitchTrack {
+  if (spans.length === 0) {
+    return track;
+  }
+
+  const keep = track.pitches.map(() => false);
+  for (const span of spans) {
+    const first = Math.floor((span.start - REFERENCE_LYRIC_LEAD_SEC) / track.intervalSec) - 1;
+    const last = Math.ceil((span.end + REFERENCE_LYRIC_TAIL_SEC) / track.intervalSec);
+    keep.fill(true, Math.max(0, first), Math.min(keep.length, last + 1));
+  }
+
+  const pitches = track.pitches.map((pitch, index) => (keep[index] ? pitch : null));
+  return {
+    ...track,
+    pitches,
+    singableTime: pitches.filter((pitch) => pitch !== null).length * track.intervalSec,
   };
 }
 

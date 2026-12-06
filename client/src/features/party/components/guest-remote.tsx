@@ -20,13 +20,15 @@ function RemoteUnavailable({ message }: { message: string }) {
   );
 }
 
+const HOST_ONLY_CONTROLS: ReadonlySet<PlaybackControl['type']> = new Set([
+  'seek',
+  'toggle-mic',
+  'select-mic',
+  'toggle-monitoring',
+]);
+
 const isPartyControl = (control: PlaybackControl): control is PartyControl =>
-  control.type === 'skip-intro' ||
-  control.type === 'skip-outro' ||
-  control.type === 'skip-gap' ||
-  control.type === 'set-guide-volume' ||
-  control.type === 'select-theme' ||
-  control.type === 'select-flavor';
+  !HOST_ONLY_CONTROLS.has(control.type);
 
 type SkipButtonsProps = {
   progress: PlaybackProgress;

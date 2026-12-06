@@ -42,7 +42,10 @@ export type PartyControl = Extract<
       | 'skip-gap'
       | 'set-guide-volume'
       | 'select-theme'
-      | 'select-flavor';
+      | 'select-flavor'
+      | 'select-lyrics-vertical'
+      | 'select-lyrics-horizontal'
+      | 'set-lyrics-scale';
   }
 >;
 

@@ -484,6 +484,7 @@
   "remote.queue.clearSearch": "Clear search",
   "remote.queue.count": "{{value1}} queued",
   "remote.queue.guide": "Guide vocals",
+  "remote.queue.lyricsSizePercent": "Lyrics size {{percent}}%",
   "remote.queue.monitoring": "Monitoring",
   "remote.queue.settings": "Playback settings",
   "remote.queue.noResults": "No songs found.",

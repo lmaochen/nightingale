@@ -39,8 +39,16 @@ const playbackOptionsSchema = z.object({
   flavors: z.array(remoteOptionSchema),
   flavorKey: z.string(),
   flavorAvailable: z.boolean(),
+  lyricsVertical: z.array(remoteOptionSchema).default([]),
+  lyricsVerticalKey: z.string().default(''),
+  lyricsHorizontal: z.array(remoteOptionSchema).default([]),
+  lyricsHorizontalKey: z.string().default(''),
+  lyricsScale: z.number().default(0),
+  lyricsScaleMin: z.number().default(0),
+  lyricsScaleMax: z.number().default(0),
 });
 
+export type RemoteOption = z.infer<typeof remoteOptionSchema>;
 export type PlaybackOptions = z.infer<typeof playbackOptionsSchema>;
 
 /** Actions the phone may ask the host playback surface to run. */
@@ -55,6 +63,9 @@ const playbackControlSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('toggle-monitoring') }),
   z.object({ type: z.literal('select-theme'), key: z.string() }),
   z.object({ type: z.literal('select-flavor'), key: z.string() }),
+  z.object({ type: z.literal('select-lyrics-vertical'), key: z.string() }),
+  z.object({ type: z.literal('select-lyrics-horizontal'), key: z.string() }),
+  z.object({ type: z.literal('set-lyrics-scale'), scale: z.number() }),
 ]);
 
 export type PlaybackControl = z.infer<typeof playbackControlSchema>;

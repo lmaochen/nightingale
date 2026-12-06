@@ -25,6 +25,7 @@ import { t } from '@/i18n';
 import { defaultPlayerColor, type PlayerColor } from '@/shared/player-colors';
 import type { AppConfig } from '@/types/AppConfig';
 
+import { usePlaybackTranscriptState } from './playback-transcript-context';
 import {
   usePlaybackTransportActions,
   usePlaybackTransportState,
@@ -306,9 +307,17 @@ export function PlaybackMicProvider({
     micUserEnabled,
     micMonitorUserEnabled,
   );
+  const { segments } = usePlaybackTranscriptState();
   const source = useMemo<PitchScoringSource>(
-    () => ({ isReady, duration, getReferenceBuffer: getScoringBuffer, rhythmScoring, subscribe }),
-    [duration, getScoringBuffer, isReady, rhythmScoring, subscribe],
+    () => ({
+      isReady,
+      duration,
+      getReferenceBuffer: getScoringBuffer,
+      sungSpans: segments,
+      rhythmScoring,
+      subscribe,
+    }),
+    [duration, getScoringBuffer, isReady, rhythmScoring, segments, subscribe],
   );
   const configs = playerConfigs(sessionPlayers, selectedMicId);
   const latencySec = latencyCompensation(config);

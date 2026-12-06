@@ -26,11 +26,13 @@ below.
 ### Improvements
 
 - Long stretches without lyrics in the middle of a song can be skipped with a Skip to lyrics button (or Enter), also from the phone remote and from guests' phones at a party.
+- Lyric placement and size can be changed during a song from the phone remote, and by guests at a party.
+- The last word of a line before a long instrumental part or outro no longer lights up in the middle of it. Re-analyze a song's lyrics to pick this up.
 - Choruses and other parts that are sung again but written only once in the lyrics now show their lines each time they are sung, instead of leaving the screen empty. Re-analyze a song's lyrics to pick this up.
 - Songs whose lyric timing came out uncertain show a small warning badge in the library, so you know which ones to refetch lyrics for before a party.
 - Songs waiting for or in analysis show roughly when they will be ready, and Analyze next moves a song to the front of the analysis queue.
 - Lyrics stay in sync on fast songs such as rap: when the lyrics found online come with line timings for the same recording, each line is now held to its timing and only the words inside it are timed. Timings made for a release with a longer or shorter intro are shifted to match your recording first. Re-analyze a song's lyrics to pick this up.
-- The pitch guide is steadier: it no longer shows stray notes during instrumental breaks and quiet passages or jumps an octave mid-note, and pitch scoring follows the same cleaned-up guide you see on screen.
+- The pitch guide is steadier: it only shows notes where there are lyrics to sing, so instrumental breaks, quiet passages and long outros stay empty, it no longer jumps an octave mid-note, and pitch scoring follows the same cleaned-up guide you see on screen.
 - A small blue hint now appears on the profile picture and next to “Re-run Setup” for existing installs that should re-run setup to pick up the new analysis optimizations. It disappears for good once setup is run again.
 - Playback now requests a screen wake lock while a song is actively playing, so mobile and desktop browsers stop dimming or locking the screen mid-song. The lock releases on pause, on song end, and when the tab is backgrounded, and is re-requested automatically once the tab is visible again while still playing. No effect where the browser doesn't support the Wake Lock API. Check [caniuse](https://caniuse.com/wake-lock) for capabilities.
 - Separating vocals with the karaoke model is more than twice as fast on NVIDIA GPUs, with no audible change to the stems.

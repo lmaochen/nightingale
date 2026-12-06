@@ -484,6 +484,7 @@
   "remote.queue.clearSearch": "Effacer la recherche",
   "remote.queue.count": "{{value1}} en file d'attente",
   "remote.queue.guide": "Voix guide",
+  "remote.queue.lyricsSizePercent": "Taille des paroles {{percent}} %",
   "remote.queue.monitoring": "Retour micro",
   "remote.queue.settings": "Paramètres de lecture",
   "remote.queue.noResults": "Aucune chanson trouvée.",

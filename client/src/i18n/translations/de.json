@@ -484,6 +484,7 @@
   "remote.queue.clearSearch": "Suche löschen",
   "remote.queue.count": "{{value1}} in der Warteschlange",
   "remote.queue.guide": "Guide-Gesang",
+  "remote.queue.lyricsSizePercent": "Textgröße {{percent}} %",
   "remote.queue.monitoring": "Monitoring",
   "remote.queue.settings": "Wiedergabeeinstellungen",
   "remote.queue.noResults": "Keine Titel gefunden.",

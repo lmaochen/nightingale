@@ -12,6 +12,8 @@ export const REFERENCE_RELATIVE_RMS_GATE = 0.05;
 export const REFERENCE_OCTAVE_CONTEXT_SEC = 0.25;
 export const REFERENCE_MAX_STEP_SEMITONES = 3;
 export const REFERENCE_MIN_RUN_SEC = 0.085;
+export const REFERENCE_LYRIC_LEAD_SEC = 0.5;
+export const REFERENCE_LYRIC_TAIL_SEC = 1.5;
 
 export const PUSH_INTERVAL_SEC = 0.02;
 export const SMOOTHING = 0.55;

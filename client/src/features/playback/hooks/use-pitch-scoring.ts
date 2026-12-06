@@ -6,7 +6,12 @@ import {
   MAX_MIC_LATENCY_COMPENSATION_SEC,
   MIN_MIC_LATENCY_COMPENSATION_SEC,
 } from '@/features/playback/lib/pitch/constants';
-import { analyzeReferencePitches, referencePitchAt } from '@/features/playback/lib/pitch/reference';
+import {
+  analyzeReferencePitches,
+  keepSungSpans,
+  referencePitchAt,
+  type SungSpan,
+} from '@/features/playback/lib/pitch/reference';
 import type { PitchSeries, ReferencePitchTrack } from '@/features/playback/lib/pitch/state';
 import {
   PitchScoring,
@@ -19,13 +24,22 @@ export type PitchScoringSource = {
   isReady: boolean;
   duration: number;
   getReferenceBuffer: () => AudioBuffer | null;
+  /** Lyric lines of the song; the guide only shows notes around them. */
+  sungSpans: readonly SungSpan[];
   /** Score singing at the right time and ignore how close the pitch is. */
   rhythmScoring: boolean;
   subscribe: (fn: TimeSubscriber) => () => void;
 };
 
 export function usePitchScoring(
-  { isReady, duration, getReferenceBuffer, rhythmScoring, subscribe }: PitchScoringSource,
+  {
+    isReady,
+    duration,
+    getReferenceBuffer,
+    sungSpans,
+    rhythmScoring,
+    subscribe,
+  }: PitchScoringSource,
   micPitch: number | null,
   latencyCompensationSec = DEFAULT_MIC_LATENCY_COMPENSATION_SEC,
 ) {
@@ -58,14 +72,14 @@ export function usePitchScoring(
     bufferRef.current.reset();
 
     const reference = getReferenceBuffer();
-    const track = reference ? analyzeReferencePitches(reference) : null;
+    const track = reference ? keepSungSpans(analyzeReferencePitches(reference), sungSpans) : null;
     bufferRef.current.setOctaveAnchor(track?.octaveAnchorSemitone ?? null);
     referenceTrackRef.current = track;
     scoringRef.current = new PitchScoring(track?.singableTime ?? duration);
 
     setSeries(bufferRef.current.snapshot());
     setScore(0);
-  }, [isReady, duration, getReferenceBuffer]);
+  }, [isReady, duration, getReferenceBuffer, sungSpans]);
 
   useEffect(() => {
     if (!isReady) {

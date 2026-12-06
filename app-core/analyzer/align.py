@@ -399,12 +399,20 @@ def _chars_per_window_line(align_result: dict, texts: list[str]) -> list[list[di
     ]
 
 
+# A word that starts on singing stays there when at least this much of it is
+# sung before the silence; shorter starts are the previous word's tail.
+MIN_SUNG_ONSET_SECONDS = 0.3
+
+
 def _trim_words_to_vocals(segments: list[dict], audio) -> None:
-    """Shrink words that span a long vocal silence to their longest sung part.
+    """Shrink words that span a long vocal silence to one sung part.
 
     Aligners fill instrumental breaks by stretching the neighbouring word across
-    them (風 highlighted through a 40 s interlude). Words lying entirely inside a
-    silence are left alone: there is no sung part to move them to.
+    them (風 highlighted through a 40 s interlude). A word keeps the part it
+    starts on, so a line's last word is not moved to stray sound deep in an
+    outro; when it starts in the silence or only brushes the singing before it,
+    its longest sung part wins. Words lying entirely inside a silence are left
+    alone: there is no sung part to move them to.
     """
     gaps = silent_gaps(audio)
     if not gaps:
@@ -428,7 +436,11 @@ def _trim_words_to_vocals(segments: list[dict], audio) -> None:
                 pieces.append((cursor, end))
             if not pieces or pieces == [(start, end)]:
                 continue
-            best_start, best_end = max(pieces, key=lambda p: p[1] - p[0])
+            onset_start, onset_end = pieces[0]
+            if onset_start == start and onset_end - onset_start >= MIN_SUNG_ONSET_SECONDS:
+                best_start, best_end = pieces[0]
+            else:
+                best_start, best_end = max(pieces, key=lambda p: p[1] - p[0])
             w["start"] = round(best_start, 3)
             w["end"] = round(best_end, 3)
             trimmed += 1

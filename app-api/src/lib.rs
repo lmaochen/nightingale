@@ -201,6 +201,21 @@ pub struct PlaybackOptions {
     pub flavors: Vec<RemoteOption>,
     pub flavor_key: String,
     pub flavor_available: bool,
+    #[serde(default)]
+    pub lyrics_vertical: Vec<RemoteOption>,
+    #[serde(default)]
+    pub lyrics_vertical_key: String,
+    #[serde(default)]
+    pub lyrics_horizontal: Vec<RemoteOption>,
+    #[serde(default)]
+    pub lyrics_horizontal_key: String,
+    /// Lyric size as a multiplier of the default, within the published bounds.
+    #[serde(default)]
+    pub lyrics_scale: f32,
+    #[serde(default)]
+    pub lyrics_scale_min: f32,
+    #[serde(default)]
+    pub lyrics_scale_max: f32,
 }
 
 /// Fine-grained transport and settings actions a remote can request. Values are
@@ -222,6 +237,9 @@ pub enum PlaybackControl {
     ToggleMonitoring,
     SelectTheme { key: String },
     SelectFlavor { key: String },
+    SelectLyricsVertical { key: String },
+    SelectLyricsHorizontal { key: String },
+    SetLyricsScale { scale: f32 },
 }
 
 /// Actions a remote can ask the playback surface to perform.
@@ -275,6 +293,29 @@ fn sanitize_control(
                 && options.flavors.iter().any(|flavor| flavor.key == key) =>
         {
             Some(PlaybackControl::SelectFlavor { key })
+        }
+        PlaybackControl::SelectLyricsVertical { key }
+            if options
+                .lyrics_vertical
+                .iter()
+                .any(|option| option.key == key) =>
+        {
+            Some(PlaybackControl::SelectLyricsVertical { key })
+        }
+        PlaybackControl::SelectLyricsHorizontal { key }
+            if options
+                .lyrics_horizontal
+                .iter()
+                .any(|option| option.key == key) =>
+        {
+            Some(PlaybackControl::SelectLyricsHorizontal { key })
+        }
+        PlaybackControl::SetLyricsScale { scale }
+            if scale.is_finite() && options.lyrics_scale_min < options.lyrics_scale_max =>
+        {
+            Some(PlaybackControl::SetLyricsScale {
+                scale: scale.clamp(options.lyrics_scale_min, options.lyrics_scale_max),
+            })
         }
         _ => None,
     }
@@ -1221,6 +1262,9 @@ fn guest_may_request(control: &PlaybackControl) -> bool {
             | PlaybackControl::SetGuideVolume { .. }
             | PlaybackControl::SelectTheme { .. }
             | PlaybackControl::SelectFlavor { .. }
+            | PlaybackControl::SelectLyricsVertical { .. }
+            | PlaybackControl::SelectLyricsHorizontal { .. }
+            | PlaybackControl::SetLyricsScale { .. }
     )
 }
 
