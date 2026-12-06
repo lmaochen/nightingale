@@ -13,7 +13,8 @@ use app_core::{AppConfig, SongsStore, WindowState};
 use backgrounds::import_custom_background;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use microphones::{
-    list_microphones, set_mic_monitoring, set_monitor_gain, start_mic_capture, stop_mic_capture,
+    list_microphones, set_mic_monitoring, set_monitor_echo, set_monitor_gain, start_mic_capture,
+    stop_mic_capture,
 };
 use serde_json::Value;
 use server::{AppState as RemoteAppState, EventBus};
@@ -233,6 +234,10 @@ impl CommandRuntime for DesktopRuntime {
         set_monitor_gain(gain);
     }
 
+    fn set_monitor_echo(&self, enabled: bool) {
+        set_monitor_echo(enabled);
+    }
+
     fn allow_directory(&self, path: &Path) -> Result<(), String> {
         self.app
             .asset_protocol_scope()
@@ -369,6 +374,7 @@ pub fn run() {
 
             let config = AppConfig::load();
             set_monitor_gain(config.mic_monitor_gain());
+            set_monitor_echo(config.mic_echo());
             app.handle()
                 .asset_protocol_scope()
                 .allow_directory(config.effective_data_path(), true)

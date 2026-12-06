@@ -892,6 +892,90 @@ export const SettingsPage = () => {
                     Warm Server PCM Cache Now
                   </Button>
                 </Field>
+
+                <Field>
+                  <Label>{t('settings.extras.lineFeedback')}</Label>
+                  <Hint>{t('settings.extras.lineFeedbackHint')}</Hint>
+                  <ButtonGroup>
+                    <Button
+                      variant={config?.playback_line_feedback === true ? 'outline' : 'default'}
+                      onClick={() => mutate({ playback_line_feedback: false })}
+                      className={getFocusClassName(NAV.playback.lineFeedback, 0)}
+                    >
+                      {t('settings.extras.off')}
+                    </Button>
+                    <Button
+                      variant={config?.playback_line_feedback === true ? 'default' : 'outline'}
+                      onClick={() => mutate({ playback_line_feedback: true })}
+                      className={getFocusClassName(NAV.playback.lineFeedback, 1)}
+                    >
+                      {t('settings.extras.on')}
+                    </Button>
+                  </ButtonGroup>
+                </Field>
+
+                <Field>
+                  <Label>{t('settings.extras.resultBreakdown')}</Label>
+                  <Hint>{t('settings.extras.resultBreakdownHint')}</Hint>
+                  <ButtonGroup>
+                    <Button
+                      variant={config?.playback_result_breakdown === true ? 'outline' : 'default'}
+                      onClick={() => mutate({ playback_result_breakdown: false })}
+                      className={getFocusClassName(NAV.playback.resultBreakdown, 0)}
+                    >
+                      {t('settings.extras.off')}
+                    </Button>
+                    <Button
+                      variant={config?.playback_result_breakdown === true ? 'default' : 'outline'}
+                      onClick={() => mutate({ playback_result_breakdown: true })}
+                      className={getFocusClassName(NAV.playback.resultBreakdown, 1)}
+                    >
+                      {t('settings.extras.on')}
+                    </Button>
+                  </ButtonGroup>
+                </Field>
+
+                <Field>
+                  <Label>{t('settings.extras.rhythmScoring')}</Label>
+                  <Hint>{t('settings.extras.rhythmScoringHint')}</Hint>
+                  <ButtonGroup>
+                    <Button
+                      variant={config?.playback_rhythm_scoring === true ? 'outline' : 'default'}
+                      onClick={() => mutate({ playback_rhythm_scoring: false })}
+                      className={getFocusClassName(NAV.playback.rhythmScoring, 0)}
+                    >
+                      {t('settings.extras.off')}
+                    </Button>
+                    <Button
+                      variant={config?.playback_rhythm_scoring === true ? 'default' : 'outline'}
+                      onClick={() => mutate({ playback_rhythm_scoring: true })}
+                      className={getFocusClassName(NAV.playback.rhythmScoring, 1)}
+                    >
+                      {t('settings.extras.on')}
+                    </Button>
+                  </ButtonGroup>
+                </Field>
+
+                <Field>
+                  <Label>{t('settings.extras.micEcho')}</Label>
+                  <Hint>{t('settings.extras.micEchoHint')}</Hint>
+                  <ButtonGroup>
+                    <Button
+                      variant={config?.mic_echo === true ? 'outline' : 'default'}
+                      onClick={() => mutate({ mic_echo: false })}
+                      className={getFocusClassName(NAV.playback.micEcho, 0)}
+                    >
+                      {t('settings.extras.off')}
+                    </Button>
+                    <Button
+                      variant={config?.mic_echo === true ? 'default' : 'outline'}
+                      onClick={() => mutate({ mic_echo: true })}
+                      className={getFocusClassName(NAV.playback.micEcho, 1)}
+                    >
+                      {t('settings.extras.on')}
+                    </Button>
+                  </ButtonGroup>
+                </Field>
               </FieldGroup>
             </div>
           </TabsContent>
@@ -1182,6 +1266,48 @@ export const SettingsPage = () => {
                       {guestListLimitLabel(option)}
                     </Button>
                   ))}
+                </ButtonGroup>
+              </Field>
+
+              <Field>
+                <Label>{t('settings.extras.fairRotation')}</Label>
+                <Hint>{t('settings.extras.fairRotationHint')}</Hint>
+                <ButtonGroup>
+                  <Button
+                    variant={config?.karaoke_fair_rotation === true ? 'outline' : 'default'}
+                    onClick={() => mutate({ karaoke_fair_rotation: false })}
+                    className={getFocusClassName(NAV.karaoke.fairRotation, 0)}
+                  >
+                    {t('settings.extras.off')}
+                  </Button>
+                  <Button
+                    variant={config?.karaoke_fair_rotation === true ? 'default' : 'outline'}
+                    onClick={() => mutate({ karaoke_fair_rotation: true })}
+                    className={getFocusClassName(NAV.karaoke.fairRotation, 1)}
+                  >
+                    {t('settings.extras.on')}
+                  </Button>
+                </ButtonGroup>
+              </Field>
+
+              <Field>
+                <Label>{t('settings.extras.reactions')}</Label>
+                <Hint>{t('settings.extras.reactionsHint')}</Hint>
+                <ButtonGroup>
+                  <Button
+                    variant={config?.karaoke_reactions === true ? 'outline' : 'default'}
+                    onClick={() => mutate({ karaoke_reactions: false })}
+                    className={getFocusClassName(NAV.karaoke.reactions, 0)}
+                  >
+                    {t('settings.extras.off')}
+                  </Button>
+                  <Button
+                    variant={config?.karaoke_reactions === true ? 'default' : 'outline'}
+                    onClick={() => mutate({ karaoke_reactions: true })}
+                    className={getFocusClassName(NAV.karaoke.reactions, 1)}
+                  >
+                    {t('settings.extras.on')}
+                  </Button>
                 </ButtonGroup>
               </Field>
             </FieldGroup>

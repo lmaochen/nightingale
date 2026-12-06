@@ -6,6 +6,7 @@
 //! that proves a phone entered the PIN, and who is singing right now.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,8 @@ const MAX_GUESTS: usize = 200;
 const MAX_NAME_CHARS: usize = 32;
 const TOKEN_BYTES: usize = 16;
 const GUEST_ID_BYTES: usize = 8;
+const REACTION_WINDOW: Duration = Duration::from_secs(1);
+const MAX_REACTIONS_PER_WINDOW: u8 = 2;
 
 /// Host settings a party request is checked against. Read from the config per
 /// request so a changed PIN or permission applies without a restart.
@@ -23,6 +26,7 @@ pub struct PartyRules {
     pub enabled: bool,
     pub pin: String,
     pub allow_guest_controls: bool,
+    pub reactions: bool,
 }
 
 impl PartyRules {
@@ -31,6 +35,7 @@ impl PartyRules {
             enabled: config.karaoke_enabled(),
             pin: config.karaoke_pin(),
             allow_guest_controls: config.karaoke_allow_guest_controls(),
+            reactions: config.karaoke_reactions(),
         }
     }
 }
@@ -44,6 +49,8 @@ pub enum PartyError {
     ControlsDisabled,
     NotRequester,
     AlreadyQueued,
+    ReactionsDisabled,
+    ReactionsTooFast,
 }
 
 impl PartyError {
@@ -57,6 +64,8 @@ impl PartyError {
             Self::ControlsDisabled => "party-controls-disabled",
             Self::NotRequester => "party-not-requester",
             Self::AlreadyQueued => "party-already-queued",
+            Self::ReactionsDisabled => "party-reactions-disabled",
+            Self::ReactionsTooFast => "party-reactions-too-fast",
         }
     }
 }
@@ -79,6 +88,18 @@ pub struct PartyTicket {
     pub guest: PartyGuest,
 }
 
+/// The fixed set of reactions a guest may send to the screen. Anything else
+/// fails to decode and never reaches the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PartyReaction {
+    Clap,
+    Fire,
+    Heart,
+    Laugh,
+    Party,
+}
+
 /// What the playback surface says is on stage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +115,7 @@ pub struct PartyStage {
 pub struct PartySnapshot {
     pub enabled: bool,
     pub allow_guest_controls: bool,
+    pub reactions: bool,
     pub guests: Vec<PartyGuest>,
     pub stage: Option<PartyStage>,
 }
@@ -104,6 +126,8 @@ struct Member {
     guest: PartyGuest,
     /// Logical clock value of the last authenticated request.
     last_seen: u64,
+    /// Start of the current rate-limit window and the reactions sent in it.
+    reactions: Option<(Instant, u8)>,
 }
 
 #[derive(Debug, Default)]
@@ -174,6 +198,7 @@ impl PartySession {
             token: ticket.token.clone(),
             guest: ticket.guest.clone(),
             last_seen,
+            reactions: None,
         });
 
         Ok(ticket)
@@ -228,6 +253,41 @@ impl PartySession {
         inner.members.len() != before
     }
 
+    /// Accepts a reaction from a joined guest while the host allows them, at
+    /// most [`MAX_REACTIONS_PER_WINDOW`] per [`REACTION_WINDOW`] per guest.
+    /// `now` is the caller's monotonic clock reading.
+    pub fn react(&self, rules: &PartyRules, token: &str, now: Instant) -> Result<(), PartyError> {
+        if !rules.enabled {
+            return Err(PartyError::Disabled);
+        }
+        if !rules.reactions {
+            return Err(PartyError::ReactionsDisabled);
+        }
+
+        let mut inner = self.lock();
+        let last_seen = inner.tick();
+        let member = inner.member_mut(token).ok_or(PartyError::NotJoined)?;
+        member.last_seen = last_seen;
+
+        let sent = match member.reactions {
+            Some((started, sent)) if now.saturating_duration_since(started) < REACTION_WINDOW => {
+                sent
+            }
+            _ => {
+                member.reactions = Some((now, 1));
+                return Ok(());
+            }
+        };
+        if sent >= MAX_REACTIONS_PER_WINDOW {
+            return Err(PartyError::ReactionsTooFast);
+        }
+        if let Some((_, count)) = member.reactions.as_mut() {
+            *count = sent + 1;
+        }
+
+        Ok(())
+    }
+
     /// Returns whether the stage changed.
     pub fn set_stage(&self, stage: Option<PartyStage>) -> bool {
         let mut inner = self.lock();
@@ -245,6 +305,7 @@ impl PartySession {
         PartySnapshot {
             enabled: rules.enabled,
             allow_guest_controls: rules.allow_guest_controls,
+            reactions: rules.reactions,
             guests: inner
                 .members
                 .iter()

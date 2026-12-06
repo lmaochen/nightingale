@@ -12,8 +12,10 @@ import {
   requestPartyCommand,
   requestPartyControl,
   resumeParty,
+  sendPartyReaction,
   type PartyCommand,
   type PartyControl,
+  type PartyReaction,
   type PartyTicket,
 } from '@/bridge/party';
 import type { PlaybackQueueEntry } from '@/bridge/playback-queue';
@@ -160,6 +162,15 @@ export function usePartyGuestActions(token: string) {
     mutationFn: (next: PartyControl) => requestPartyControl(token, next),
     onError,
   });
+  const react = useMutation({
+    mutationFn: (reaction: PartyReaction) => sendPartyReaction(token, reaction),
+    onError: (error: unknown) => {
+      // Tapping faster than the host accepts just drops the extra reactions.
+      if (partyErrorCode(error) !== 'party-reactions-too-fast') {
+        onError(error);
+      }
+    },
+  });
 
-  return { add, remove, move, command, control };
+  return { add, remove, move, command, control, react };
 }

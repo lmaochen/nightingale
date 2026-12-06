@@ -9,6 +9,7 @@ import {
   usePlaybackQueueQuery,
   useStartNextPlaybackQueueSong,
 } from '@/features/playback-queue/use-playback-queue';
+import type { PerformanceBreakdown } from '@/features/playback/lib/performance';
 import {
   usePlaybackMicState,
   usePlaybackTranscriptActions,
@@ -29,13 +30,17 @@ export type PlaybackPlayerResult = {
   profile: string | null;
   color: PlayerColor;
   score: number;
+  breakdown: PerformanceBreakdown | null;
 };
+
+type BreakdownFor = (playerId: string) => PerformanceBreakdown | null;
 
 type FinalResultsInput = {
   multiplayer: boolean;
   players: ReturnType<typeof usePlaybackMicState>['players'];
   activeProfile: string | null;
   soloScore: number;
+  breakdownFor: BreakdownFor;
 };
 
 function buildFinalResults(input: FinalResultsInput): PlaybackPlayerResult[] {
@@ -46,6 +51,7 @@ function buildFinalResults(input: FinalResultsInput): PlaybackPlayerResult[] {
         profile: input.activeProfile,
         color: defaultPlayerColor(0),
         score: input.soloScore,
+        breakdown: input.breakdownFor('solo'),
       },
     ];
   }
@@ -54,6 +60,7 @@ function buildFinalResults(input: FinalResultsInput): PlaybackPlayerResult[] {
     profile: player.profile,
     color: player.color,
     score: player.rawScore,
+    breakdown: input.breakdownFor(player.id),
   }));
 }
 
@@ -79,7 +86,8 @@ export function usePlaybackResult(
   song: Song,
   queuePlayback: boolean,
   players: readonly PlaybackPlayer[],
-  booth = false,
+  booth: boolean,
+  breakdownFor: BreakdownFor,
 ): PlaybackResult {
   const fileHash = song.file_hash;
   const queryClient = useQueryClient();
@@ -97,6 +105,7 @@ export function usePlaybackResult(
   const [results, setResults] = useState<PlaybackPlayerResult[]>([]);
   const micPlayersRef = useLatestRef(micPlayers);
   const scoreRef = useLatestRef(rawScore);
+  const breakdownForRef = useLatestRef(breakdownFor);
   const masterVolumeRef = useLatestRef(masterVolume);
   const finishHandledRef = useRef(false);
 
@@ -120,6 +129,7 @@ export function usePlaybackResult(
       players: micPlayersRef.current,
       activeProfile: profileData?.active ?? null,
       soloScore: scoreRef.current,
+      breakdownFor: breakdownForRef.current,
     });
     const shouldShowResult =
       multiplayer || queuePlayback || finalResults.some((result) => result.score > 0);
@@ -151,6 +161,7 @@ export function usePlaybackResult(
     })();
   }, [
     booth,
+    breakdownForRef,
     clearSkipOutroPending,
     fileHash,
     handleExit,

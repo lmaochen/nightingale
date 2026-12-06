@@ -14,6 +14,15 @@ import { dispatchMicFrame, subscribeMicSamples } from './microphone-samples';
 const SAMPLE_CHUNK = 512;
 const DEFAULT_MONITOR_GAIN = 0.65;
 const MAX_MONITOR_GAIN = 2.0;
+/**
+ * Echo tuning mirrors `MONITOR_ECHO_*` in `client/src-tauri/src/microphones.rs`
+ * so both runtimes sound alike. Feedback stays well below 1 so repeats always
+ * decay.
+ */
+const MONITOR_ECHO_DELAY_SECONDS = 0.2;
+const MONITOR_ECHO_FEEDBACK = 0.3;
+const MONITOR_ECHO_WET = 0.3;
+const MONITOR_ECHO_DAMPING_HZ = 3000;
 
 const WORKLET_SRC = `
 class MicProcessor extends AudioWorkletProcessor {
@@ -44,6 +53,13 @@ class MicProcessor extends AudioWorkletProcessor {
 registerProcessor("nightingale-mic-processor", MicProcessor);
 `;
 
+type MonitorEcho = {
+  delay: DelayNode;
+  damping: BiquadFilterNode;
+  feedback: GainNode;
+  wet: GainNode;
+};
+
 type ActiveCapture = {
   context: AudioContext;
   source: MediaStreamAudioSourceNode;
@@ -51,6 +67,7 @@ type ActiveCapture = {
   onMessage: (event: MessageEvent<Float32Array>) => void;
   stream: MediaStream;
   monitorGain: GainNode | null;
+  monitorEcho: MonitorEcho | null;
   emitAudio: boolean;
 };
 
@@ -58,6 +75,7 @@ const activeCaptures = new Map<string, ActiveCapture>();
 let microphoneAccess: Promise<void> | null = null;
 let workletUrl: string | null = null;
 let liveMonitorGain = DEFAULT_MONITOR_GAIN;
+let liveMonitorEcho: boolean | null = null;
 let captureOpChain: Promise<unknown> = Promise.resolve();
 
 const enqueueCaptureOperation = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -102,6 +120,79 @@ export const setWebMicMonitorGain = (value: number): void => {
   }
 };
 
+const monitorEchoEnabled = (): boolean => {
+  if (liveMonitorEcho !== null) {
+    return liveMonitorEcho;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return window.__NIGHTINGALE_APP_CONFIG__?.mic_echo === true;
+};
+
+const disconnectMonitorEcho = (active: ActiveCapture): void => {
+  const echo = active.monitorEcho;
+  if (!echo) {
+    return;
+  }
+  active.monitorEcho = null;
+  if (active.monitorGain) {
+    try {
+      active.monitorGain.disconnect(echo.delay);
+    } catch {
+      // already detached
+    }
+  }
+  for (const echoNode of [echo.delay, echo.damping, echo.feedback, echo.wet]) {
+    try {
+      echoNode.disconnect();
+    } catch {
+      // already detached
+    }
+  }
+};
+
+/**
+ * Feeds the echo from the monitor gain output so it follows the monitor level
+ * and never touches the worklet branch used for pitch detection.
+ */
+const syncMonitorEcho = (active: ActiveCapture): void => {
+  if (!active.monitorGain || !monitorEchoEnabled()) {
+    disconnectMonitorEcho(active);
+    return;
+  }
+  if (active.monitorEcho) {
+    return;
+  }
+
+  const { context, monitorGain } = active;
+  const delay = context.createDelay(MONITOR_ECHO_DELAY_SECONDS);
+  delay.delayTime.value = MONITOR_ECHO_DELAY_SECONDS;
+  const damping = context.createBiquadFilter();
+  damping.type = 'lowpass';
+  damping.frequency.value = MONITOR_ECHO_DAMPING_HZ;
+  const feedback = context.createGain();
+  feedback.gain.value = MONITOR_ECHO_FEEDBACK;
+  const wet = context.createGain();
+  wet.gain.value = MONITOR_ECHO_WET;
+
+  monitorGain.connect(delay);
+  delay.connect(damping).connect(feedback).connect(delay);
+  delay.connect(wet).connect(context.destination);
+  active.monitorEcho = { delay, damping, feedback, wet };
+};
+
+/**
+ * Applies the echo setting to in-flight captures. Web mode applies the config
+ * value locally for the same reason as `setWebMicMonitorGain`.
+ */
+export const setWebMicEcho = (enabled: boolean): void => {
+  liveMonitorEcho = enabled;
+  for (const active of activeCaptures.values()) {
+    syncMonitorEcho(active);
+  }
+};
+
 const teardown = (captureId: string): void => {
   const active = activeCaptures.get(captureId);
   if (!active) {
@@ -113,6 +204,7 @@ const teardown = (captureId: string): void => {
   } catch {
     // already detached
   }
+  disconnectMonitorEcho(active);
   try {
     if (monitorGain) {
       monitorGain.disconnect();
@@ -250,15 +342,18 @@ const startCaptureInternal = async (
     source.connect(monitorGain).connect(context.destination);
   }
 
-  activeCaptures.set(captureId, {
+  const active: ActiveCapture = {
     context,
     source,
     node,
     onMessage,
     stream,
     monitorGain,
+    monitorEcho: null,
     emitAudio: options.emit_audio,
-  });
+  };
+  syncMonitorEcho(active);
+  activeCaptures.set(captureId, active);
 
   const track = stream.getAudioTracks()[0];
   return (
@@ -280,7 +375,9 @@ const setMonitoringInternal = (captureId: string, enabled: boolean): void => {
     active.monitorGain = active.context.createGain();
     active.monitorGain.gain.value = liveMonitorGain;
     active.source.connect(active.monitorGain).connect(active.context.destination);
+    syncMonitorEcho(active);
   } else {
+    disconnectMonitorEcho(active);
     active.monitorGain?.disconnect();
     active.monitorGain = null;
   }

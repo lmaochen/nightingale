@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PartyError, PartyGuest, Song, SongsStore};
+use crate::{AppConfig, PartyError, PartyGuest, Song, SongsStore};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +39,7 @@ impl PlaybackQueue {
         add_to_front: bool,
     ) -> Result<Vec<PlaybackQueueEntry>, String> {
         let song = load_queueable_song(file_hash)?;
+        let fair_rotation = AppConfig::load().karaoke_fair_rotation();
         let mut entries = self
             .entries
             .lock()
@@ -54,13 +55,14 @@ impl PlaybackQueue {
         if add_to_front {
             entries.push_front(entry);
         } else {
-            entries.push_back(entry);
+            let index = turn_index(&entries, None, fair_rotation);
+            entries.insert(index, entry);
         }
 
         Ok(entries.iter().cloned().collect())
     }
 
-    /// Appends a guest's request at the song's own tempo and key. A song that
+    /// Queues a guest's request at the song's own tempo and key. A song that
     /// is already waiting is refused so one tap cannot fill the queue.
     pub fn add_requested(
         &self,
@@ -68,6 +70,7 @@ impl PlaybackQueue {
         guest: PartyGuest,
     ) -> Result<Vec<PlaybackQueueEntry>, String> {
         let song = load_queueable_song(file_hash)?;
+        let fair_rotation = AppConfig::load().karaoke_fair_rotation();
         let mut entries = self
             .entries
             .lock()
@@ -80,13 +83,17 @@ impl PlaybackQueue {
             return Err(PartyError::AlreadyQueued.code().to_string());
         }
 
-        entries.push_back(PlaybackQueueEntry {
-            id: self.next_entry_id(),
-            tempo: song.tempo,
-            key_offset: song.key_offset,
-            song,
-            requested_by: Some(guest),
-        });
+        let index = turn_index(&entries, Some(guest.id.as_str()), fair_rotation);
+        entries.insert(
+            index,
+            PlaybackQueueEntry {
+                id: self.next_entry_id(),
+                tempo: song.tempo,
+                key_offset: song.key_offset,
+                song,
+                requested_by: Some(guest),
+            },
+        );
 
         Ok(entries.iter().cloned().collect())
     }
@@ -169,6 +176,42 @@ impl PlaybackQueue {
 
         Ok(Vec::new())
     }
+}
+
+/// Who sings an entry: the guest who asked for it, or `None` for the host.
+fn singer_of(entry: &PlaybackQueueEntry) -> Option<&str> {
+    entry.requested_by.as_ref().map(|guest| guest.id.as_str())
+}
+
+/// Where a singer's new song goes. Without fair rotation that is the end.
+///
+/// With it, the waiting entries are read front to back as rounds in which
+/// every singer appears at most once; a round ends just before the first
+/// entry whose singer it already contains. The song joins the first round
+/// its singer is not part of yet, behind everyone already in that round.
+/// Existing entries keep their order.
+fn turn_index(
+    entries: &VecDeque<PlaybackQueueEntry>,
+    singer: Option<&str>,
+    fair_rotation: bool,
+) -> usize {
+    if !fair_rotation {
+        return entries.len();
+    }
+
+    let mut round: Vec<Option<&str>> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let entry_singer = singer_of(entry);
+        if round.contains(&entry_singer) {
+            if !round.contains(&singer) {
+                return index;
+            }
+            round.clear();
+        }
+        round.push(entry_singer);
+    }
+
+    entries.len()
 }
 
 fn load_queueable_song(file_hash: &str) -> Result<Song, String> {

@@ -1,6 +1,6 @@
 import type { AppConfig } from '@/types/AppConfig';
 
-import { updateMicMonitorGain } from './microphone';
+import { updateMicEcho, updateMicMonitorGain } from './microphone';
 import { invoke } from './runtime';
 
 export function getPreloadedConfig(): AppConfig | undefined {
@@ -21,6 +21,7 @@ export const saveConfig = async (config: AppConfig): Promise<AppConfig> => {
   if (saved.mic_monitor_gain !== null) {
     updateMicMonitorGain(saved.mic_monitor_gain);
   }
+  updateMicEcho(saved.mic_echo === true);
 
   return saved;
 };

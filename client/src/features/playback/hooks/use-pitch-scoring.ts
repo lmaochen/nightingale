@@ -19,11 +19,13 @@ export type PitchScoringSource = {
   isReady: boolean;
   duration: number;
   getReferenceBuffer: () => AudioBuffer | null;
+  /** Score singing at the right time and ignore how close the pitch is. */
+  rhythmScoring: boolean;
   subscribe: (fn: TimeSubscriber) => () => void;
 };
 
 export function usePitchScoring(
-  { isReady, duration, getReferenceBuffer, subscribe }: PitchScoringSource,
+  { isReady, duration, getReferenceBuffer, rhythmScoring, subscribe }: PitchScoringSource,
   micPitch: number | null,
   latencyCompensationSec = DEFAULT_MIC_LATENCY_COMPENSATION_SEC,
 ) {
@@ -75,7 +77,9 @@ export function usePitchScoring(
       const mp = micPitchRef.current;
       const referenceTime = Math.max(0, t - latencyRef.current);
       const refHz = track ? referencePitchAt(track, referenceTime) : null;
-      const sim = refHz !== null && mp !== null ? pitchSimilarity(refHz, mp) : 0;
+      const matched = refHz !== null && mp !== null;
+      const closeness = matched && !rhythmScoring ? pitchSimilarity(refHz, mp) : 1;
+      const sim = matched ? closeness : 0;
 
       bufferRef.current.tryPush(refHz, mp, sim, t);
       scoringRef.current.accumulate(t, refHz, mp, sim);
@@ -89,7 +93,7 @@ export function usePitchScoring(
     };
 
     return subscribe(run);
-  }, [isReady, latencyRef, micPitchRef, subscribe]);
+  }, [isReady, latencyRef, micPitchRef, rhythmScoring, subscribe]);
 
   return { series, score };
 }

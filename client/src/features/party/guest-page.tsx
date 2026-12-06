@@ -12,6 +12,7 @@ import type { PartySnapshot } from '@/bridge/party';
 import type { PlaybackQueueEntry } from '@/bridge/playback-queue';
 import type { PartyGuest } from '@/bridge/schemas';
 import { GuestJoinForm } from '@/features/party/components/guest-join-form';
+import { GuestReactions } from '@/features/party/components/guest-reactions';
 import { GuestRemote } from '@/features/party/components/guest-remote';
 import { GuestRequests } from '@/features/party/components/guest-requests';
 import { GuestSongs } from '@/features/party/components/guest-songs';
@@ -70,7 +71,7 @@ type GuestLobbyProps = {
 function GuestLobby({ token, guest, party, onLeave }: GuestLobbyProps) {
   const { data: entries = [] } = usePlaybackQueueQuery();
   const { progress, options } = useRemotePlayback();
-  const { add, remove, move, command, control } = usePartyGuestActions(token);
+  const { add, remove, move, command, control, react } = usePartyGuestActions(token);
   const canControl = party?.allowGuestControls === true;
   const queuedHashes = new Set(entries.map((entry) => entry.song.file_hash));
 
@@ -93,6 +94,11 @@ function GuestLobby({ token, guest, party, onLeave }: GuestLobbyProps) {
           </Button>
         </div>
         <NowPlaying stage={party?.stage ?? null} progress={progress} />
+        <GuestReactions
+          party={party}
+          progress={progress}
+          onReact={(reaction) => react.mutate(reaction)}
+        />
         <TurnNotice ahead={songsBeforeTurn(entries, guest.id)} />
       </header>
 

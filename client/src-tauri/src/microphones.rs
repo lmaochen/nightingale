@@ -16,8 +16,15 @@ const PCM_QUEUE_CAP: usize = 24_000;
 const MONITOR_START_BUFFER: usize = 512;
 const DEFAULT_MONITOR_GAIN: f32 = 0.65;
 const MAX_MONITOR_GAIN: f32 = 2.0;
+/// Echo tuning mirrors `client/src/bridge/microphone.web.ts` so both runtimes
+/// sound alike. Feedback stays well below 1 so repeats always decay.
+const MONITOR_ECHO_DELAY_SECONDS: f32 = 0.2;
+const MONITOR_ECHO_FEEDBACK: f32 = 0.3;
+const MONITOR_ECHO_WET: f32 = 0.3;
+const MONITOR_ECHO_DAMPING_HZ: f32 = 3_000.0;
 
 static MONITOR_GAIN_BITS: AtomicU32 = AtomicU32::new(DEFAULT_MONITOR_GAIN.to_bits());
+static MONITOR_ECHO_ENABLED: AtomicBool = AtomicBool::new(false);
 
 type SampleSink = Arc<dyn Fn(&[f32]) + Send + Sync>;
 type SampleSource = Arc<Mutex<Box<dyn FnMut() -> f32 + Send>>>;
@@ -29,6 +36,58 @@ fn monitor_gain() -> f32 {
 pub(crate) fn set_monitor_gain(gain: f32) {
     let clamped = gain.clamp(0.0, MAX_MONITOR_GAIN);
     MONITOR_GAIN_BITS.store(clamped.to_bits(), Ordering::Relaxed);
+}
+
+pub(crate) fn set_monitor_echo(enabled: bool) {
+    MONITOR_ECHO_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Single feedback delay applied to the monitored output only. The line is
+/// allocated once when the output stream is built, so the audio callback
+/// never allocates.
+struct MonitorEcho {
+    line: Vec<f32>,
+    write: usize,
+    damped: f32,
+    damping: f32,
+    dirty: bool,
+}
+
+impl MonitorEcho {
+    fn new(sample_rate: u32) -> Self {
+        let rate = sample_rate as f32;
+        let frames = (rate * MONITOR_ECHO_DELAY_SECONDS).round().max(1.0) as usize;
+        let damping = 1.0 - (-std::f32::consts::TAU * MONITOR_ECHO_DAMPING_HZ / rate).exp();
+        Self {
+            line: vec![0.0; frames],
+            write: 0,
+            damped: 0.0,
+            damping: damping.clamp(0.0, 1.0),
+            dirty: false,
+        }
+    }
+
+    fn process(&mut self, dry: f32) -> f32 {
+        let Some(slot) = self.line.get_mut(self.write) else {
+            self.write = 0;
+            return dry;
+        };
+        let delayed = *slot;
+        self.damped += self.damping * (delayed - self.damped);
+        *slot = dry + self.damped * MONITOR_ECHO_FEEDBACK;
+        self.write = (self.write + 1) % self.line.len();
+        self.dirty = true;
+        dry + delayed * MONITOR_ECHO_WET
+    }
+
+    fn reset(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.line.fill(0.0);
+        self.damped = 0.0;
+        self.dirty = false;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -621,8 +680,10 @@ fn try_build_output_stream(
         let mut position = 0.0;
         let mut initialized = false;
         let mut buffered = VecDeque::new();
+        let mut echo = MonitorEcho::new(config.sample_rate);
         Arc::new(Mutex::new(Box::new(move || -> f32 {
             if !monitor_enabled.load(Ordering::Relaxed) {
+                echo.reset();
                 return 0.0;
             }
 
@@ -652,7 +713,13 @@ fn try_build_output_stream(
                 position -= 1.0;
             }
 
-            sample * monitor_gain()
+            let dry = sample * monitor_gain();
+            if MONITOR_ECHO_ENABLED.load(Ordering::Relaxed) {
+                echo.process(dry)
+            } else {
+                echo.reset();
+                dry
+            }
         })))
     };
 

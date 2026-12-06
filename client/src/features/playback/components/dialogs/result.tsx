@@ -5,6 +5,7 @@ import type { PlaybackPlayer } from '@/bridge/playback-session';
 import { useDialogNav } from '@/features/menu/hooks/use-dialog-nav';
 import { MultiplayerSetupDialog } from '@/features/playback/components/dialogs/multiplayer-setup';
 import type { PlaybackPlayerResult } from '@/features/playback/hooks/use-playback-result';
+import type { PerformanceBreakdown } from '@/features/playback/lib/performance';
 import { playerDisplayName } from '@/features/playback/utils/player-display-name';
 import { topScoresForSong } from '@/features/playback/utils/result';
 import { t } from '@/i18n';
@@ -43,6 +44,7 @@ const EMPTY_RESULT: PlaybackPlayerResult = {
   profile: null,
   color: defaultPlayerColor(0),
   score: 0,
+  breakdown: null,
 };
 
 type Props = {
@@ -107,6 +109,67 @@ function MultiplayerResults({ results }: { results: PlaybackPlayerResult[] }) {
   );
 }
 
+const percent = (share: number): string => `${Math.round(share * 100)}%`;
+
+function BreakdownStats({ breakdown }: { breakdown: PerformanceBreakdown }) {
+  const stats = [
+    [t('playback.dialogs.result.breakdown.accuracy'), percent(breakdown.accuracy)],
+    [t('playback.dialogs.result.breakdown.coverage'), percent(breakdown.coverage)],
+    [t('playback.dialogs.result.breakdown.bestStreak'), String(breakdown.bestStreak)],
+  ] as const;
+
+  return (
+    <dl className="grid grid-cols-3 gap-2 text-center">
+      {stats.map(([label, value]) => (
+        <div key={label} className="rounded-md bg-muted/50 px-2 py-1.5">
+          <dt className="text-[11px] text-muted-foreground">{label}</dt>
+          <dd className="text-sm font-semibold tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function BreakdownLines({ breakdown }: { breakdown: PerformanceBreakdown }) {
+  const lines = [
+    [t('playback.dialogs.result.breakdown.bestLine'), breakdown.bestLine],
+    [t('playback.dialogs.result.breakdown.weakestLine'), breakdown.weakestLine],
+  ] as const;
+
+  return (
+    <dl className="flex flex-col gap-1 text-xs">
+      {lines.map(([label, line]) =>
+        line === null ? null : (
+          <div key={label} className="flex min-w-0 gap-2">
+            <dt className="shrink-0 text-muted-foreground">{label}</dt>
+            <dd className="truncate">{line}</dd>
+          </div>
+        ),
+      )}
+    </dl>
+  );
+}
+
+function MultiplayerBreakdowns({ results }: { results: PlaybackPlayerResult[] }) {
+  const detailed = results.flatMap((result) =>
+    result.breakdown === null ? [] : [{ result, breakdown: result.breakdown }],
+  );
+  if (detailed.length === 0) {
+    return null;
+  }
+
+  return (
+    <ul className="flex flex-col gap-2">
+      {detailed.map(({ result, breakdown }) => (
+        <li key={result.id} className="flex flex-col gap-1">
+          <p className="truncate text-xs font-medium">{playerDisplayName(result, results)}</p>
+          <BreakdownStats breakdown={breakdown} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function SoloResults({ result, board }: { result: PlaybackPlayerResult; board: ScoreRecord[] }) {
   return (
     <>
@@ -119,6 +182,13 @@ function SoloResults({ result, board }: { result: PlaybackPlayerResult; board: S
         </p>
         <Stars score={result.score} size="lg" className="mt-1" />
       </div>
+
+      {result.breakdown === null ? null : (
+        <>
+          <BreakdownStats breakdown={result.breakdown} />
+          <BreakdownLines breakdown={result.breakdown} />
+        </>
+      )}
 
       {board.length > 0 ? (
         <>
@@ -484,7 +554,10 @@ export const ResultDialog = ({
           </DialogHeader>
 
           {multiplayer ? (
-            <MultiplayerResults results={results} />
+            <>
+              <MultiplayerResults results={results} />
+              <MultiplayerBreakdowns results={results} />
+            </>
           ) : (
             <SoloResults result={soloResult} board={board} />
           )}

@@ -4,7 +4,7 @@ import type { MicSampleFrame } from '@/types/MicSampleFrame';
 
 import type { MicSamplesCallback, StopListening } from './microphone-samples';
 import { tauriMicrophoneAdapter } from './microphone.tauri';
-import { setWebMicMonitorGain, webMicrophoneAdapter } from './microphone.web';
+import { setWebMicEcho, setWebMicMonitorGain, webMicrophoneAdapter } from './microphone.web';
 import { isTauri } from './runtime';
 
 export type { MicSamplesCallback, StopListening } from './microphone-samples';
@@ -51,4 +51,16 @@ export const updateMicMonitorGain = (value: number): void => {
     return;
   }
   setWebMicMonitorGain(value);
+};
+
+/**
+ * Pushes the echo setting to the active web capture. In Tauri the native
+ * monitor receives it from `save_config`, so this call is a no-op in that
+ * build.
+ */
+export const updateMicEcho = (enabled: boolean): void => {
+  if (isTauri) {
+    return;
+  }
+  setWebMicEcho(enabled);
 };

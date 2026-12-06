@@ -9,6 +9,8 @@ const MESSAGES = {
   'party-controls-disabled': 'party.errors.controlsDisabled',
   'party-not-requester': 'party.errors.notRequester',
   'party-already-queued': 'party.errors.alreadyQueued',
+  'party-reactions-disabled': 'party.reactions.disabled',
+  'party-reactions-too-fast': 'party.reactions.tooFast',
 } satisfies Record<PartyErrorCode, TranslationKey>;
 
 /** Copy for a refused party request; anything else is reported as the host sent it. */

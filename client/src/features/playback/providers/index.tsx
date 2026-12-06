@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 
 import type { PlaybackPlayer } from '@/bridge/playback-session';
+import { isSpokenWordGenre } from '@/features/playback/utils/genre';
 import type { AppConfig } from '@/types/AppConfig';
 import type { Song } from '@/types/Song';
 
@@ -50,7 +51,11 @@ export function PlaybackProviders({
       {...transportSettings(config)}
     >
       <PlaybackThemeProvider song={song} config={config}>
-        <PlaybackMicProvider config={config} players={players}>
+        <PlaybackMicProvider
+          config={config}
+          players={players}
+          rhythmScoring={config?.playback_rhythm_scoring === true && isSpokenWordGenre(song.genre)}
+        >
           <PlaybackTranscriptProvider fileHash={song.file_hash}>
             <PlaybackStartupProvider>{children}</PlaybackStartupProvider>
           </PlaybackTranscriptProvider>

@@ -15,6 +15,7 @@ const partyStageSchema = z.object({
 const partySnapshotSchema = z.object({
   enabled: z.boolean(),
   allowGuestControls: z.boolean(),
+  reactions: z.boolean(),
   guests: z.array(partyGuestSchema),
   stage: partyStageSchema.nullable(),
 });
@@ -37,6 +38,13 @@ export type PartyControl = Extract<
   { type: 'skip-intro' | 'skip-outro' | 'set-guide-volume' | 'select-theme' | 'select-flavor' }
 >;
 
+/** The fixed set of reactions the host accepts from guests. */
+export const PARTY_REACTIONS = ['clap', 'fire', 'heart', 'laugh', 'party'] as const;
+
+export type PartyReaction = (typeof PARTY_REACTIONS)[number];
+
+const partyReactionEventSchema = z.object({ reaction: z.enum(PARTY_REACTIONS) });
+
 const PARTY_ERROR_CODES = [
   'party-disabled',
   'party-invalid-pin',
@@ -45,6 +53,8 @@ const PARTY_ERROR_CODES = [
   'party-controls-disabled',
   'party-not-requester',
   'party-already-queued',
+  'party-reactions-disabled',
+  'party-reactions-too-fast',
 ] as const;
 
 export type PartyErrorCode = (typeof PARTY_ERROR_CODES)[number];
@@ -126,3 +136,14 @@ export const requestPartyCommand = async (token: string, command: PartyCommand):
 export const requestPartyControl = async (token: string, control: PartyControl): Promise<void> => {
   await invoke('party_playback_control', { token, control });
 };
+
+export const sendPartyReaction = async (token: string, reaction: PartyReaction): Promise<void> => {
+  await invoke('party_reaction', { token, reaction });
+};
+
+export const onPartyReaction = async (
+  callback: (reaction: PartyReaction) => void,
+): Promise<UnlistenFn> =>
+  await listen<unknown>('party-reaction', ({ payload }) =>
+    callback(partyReactionEventSchema.parse(payload).reaction),
+  );

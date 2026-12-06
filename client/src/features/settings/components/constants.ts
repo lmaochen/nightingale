@@ -130,6 +130,12 @@ export const DEFAULTS = {
   playback_warmup_cache_enabled: true,
   playback_sticky_predecode: false,
   playback_fast_start_instrumental_first: false,
+  playback_line_feedback: false,
+  playback_result_breakdown: false,
+  playback_rhythm_scoring: false,
+  mic_echo: false,
+  karaoke_fair_rotation: false,
+  karaoke_reactions: false,
   auto_rescan_seconds: 0,
   auto_analyze_new_content: false,
   song_request_videos: null,
@@ -167,6 +173,12 @@ export const DEFAULTS = {
   | 'playback_warmup_cache_enabled'
   | 'playback_sticky_predecode'
   | 'playback_fast_start_instrumental_first'
+  | 'playback_line_feedback'
+  | 'playback_result_breakdown'
+  | 'playback_rhythm_scoring'
+  | 'mic_echo'
+  | 'karaoke_fair_rotation'
+  | 'karaoke_reactions'
   | 'auto_rescan_seconds'
   | 'auto_analyze_new_content'
   | 'song_request_videos'
@@ -235,6 +247,10 @@ export const NAV = {
     fastStart: 15,
     warmStems: 16,
     warmServerPcm: 17,
+    lineFeedback: 18,
+    resultBreakdown: 19,
+    rhythmScoring: 20,
+    micEcho: 21,
   },
   library: {
     autoRescan: 1,
@@ -247,6 +263,8 @@ export const NAV = {
     displayName: 3,
     allowGuestControls: 4,
     guestListLimit: 5,
+    fairRotation: 6,
+    reactions: 7,
   },
 } as const;
 
@@ -287,13 +305,13 @@ export function getSettingsStops(
     return [TAB_COUNT, 2, 2, hasMultiChannelInput ? 2 : 1, 1, 2, 2, 2];
   }
   if (tab === 'playback') {
-    return [TAB_COUNT, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2];
+    return [TAB_COUNT, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2];
   }
   if (tab === 'library') {
     return [TAB_COUNT, 1, 2, 2, 2];
   }
   if (tab === 'karaoke') {
-    return [TAB_COUNT, 2, 1, 1, 2, GUEST_LIST_LIMIT_OPTIONS.length, 2];
+    return [TAB_COUNT, 2, 1, 1, 2, GUEST_LIST_LIMIT_OPTIONS.length, 2, 2, 2];
   }
 
   return isParakeet

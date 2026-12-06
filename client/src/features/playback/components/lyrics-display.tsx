@@ -235,7 +235,8 @@ type LyricsDisplayProps = {
   fontScale?: number | null;
   performanceMode?: boolean;
   romanizationMode: LyricsRomanizationMode;
-  /** Shown under the lyrics in the same column, so it can never cover them. */
+  /** Shown above and under the lyrics in the same column, so neither can cover them. */
+  header?: ReactNode;
   footer?: ReactNode;
 };
 
@@ -253,7 +254,7 @@ const lyricFontSizes = (props: LyricsDisplayProps) => {
 };
 
 function LyricsDisplayImpl(props: LyricsDisplayProps) {
-  const { segments, romanizationMode, footer } = props;
+  const { segments, romanizationMode, header, footer } = props;
   const { vertical, horizontal } = lyricPositions(props);
   const { currentFontSize, nextFontSize } = lyricFontSizes(props);
   const { isPlaying, paused } = usePlaybackTransportState();
@@ -389,6 +390,7 @@ function LyricsDisplayImpl(props: LyricsDisplayProps) {
         horizontalItemsClass[horizontal],
       )}
     >
+      {header}
       <div
         ref={containerRef}
         className="relative max-w-full rounded-lg bg-black/40 px-3 py-2 sm:px-5 sm:py-2.5"

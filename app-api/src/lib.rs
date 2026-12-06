@@ -3,15 +3,16 @@ mod vendor;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use app_core::{
     AnalysisQueue, AppConfig, CacheStats, LibraryMenuItems, LibrarySource, LoadSongsParams,
-    PartyError, PartyGuest, PartyRules, PartySession, PartyStage, PixabayVideoDownloaded,
-    PlaybackQueue, PlaybackSession, PlaybackSessionStore, ProfileStore, RequestTrack, Requester,
-    SongRequestError, SongRequestQueue, SongTarget, SongsStore, ensure_mp3_stems_ready_payload,
-    load_lyrics_file, load_sidecar_lrc, save_lyrics_and_realign, search_lrclib_for_hash,
-    shift_key_done_payload, shift_tempo_done_payload,
+    PartyError, PartyGuest, PartyReaction, PartyRules, PartySession, PartyStage,
+    PixabayVideoDownloaded, PlaybackQueue, PlaybackSession, PlaybackSessionStore, ProfileStore,
+    RequestTrack, Requester, SongRequestError, SongRequestQueue, SongTarget, SongsStore,
+    ensure_mp3_stems_ready_payload, load_lyrics_file, load_sidecar_lrc, save_lyrics_and_realign,
+    search_lrclib_for_hash, shift_key_done_payload, shift_tempo_done_payload,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,6 +21,8 @@ pub trait CommandRuntime: Send + Sync + 'static {
     fn emit(&self, name: &str, payload: Value);
 
     fn set_monitor_gain(&self, _gain: f32) {}
+
+    fn set_monitor_echo(&self, _enabled: bool) {}
 
     fn allow_directory(&self, _path: &Path) -> Result<(), String> {
         Ok(())
@@ -299,6 +302,13 @@ impl CommandError {
     fn forbidden(message: impl Into<String>) -> Self {
         Self {
             status: 403,
+            message: message.into(),
+        }
+    }
+
+    fn too_many_requests(message: impl Into<String>) -> Self {
+        Self {
+            status: 429,
             message: message.into(),
         }
     }
@@ -685,6 +695,28 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
             events.emit(
                 "playback-command-requested",
                 &PlaybackCommandRequest { command },
+            );
+            Ok(Value::Null)
+        }
+        "party_reaction" => {
+            #[derive(Deserialize)]
+            struct Args {
+                token: String,
+                reaction: PartyReaction,
+            }
+            let args: Args = deserialize(payload)?;
+            if !state.playback_status().active {
+                return Err(ApiError::bad_request("nothing is playing"));
+            }
+            state
+                .party
+                .react(&party_rules(), &args.token, Instant::now())
+                .map_err(party_err)?;
+            events.emit(
+                "party-reaction",
+                &PartyReactionEvent {
+                    reaction: args.reaction,
+                },
             );
             Ok(Value::Null)
         }
@@ -1145,6 +1177,11 @@ enum PartyCommand {
     Skip,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+struct PartyReactionEvent {
+    reaction: PartyReaction,
+}
+
 /// Guests share the room's sound and picture, not the singer's microphone or
 /// position in the song.
 fn guest_may_request(control: &PlaybackControl) -> bool {
@@ -1167,7 +1204,9 @@ fn party_err(error: PartyError) -> ApiError {
         PartyError::Disabled
         | PartyError::NotJoined
         | PartyError::ControlsDisabled
-        | PartyError::NotRequester => ApiError::forbidden(error.code()),
+        | PartyError::NotRequester
+        | PartyError::ReactionsDisabled => ApiError::forbidden(error.code()),
+        PartyError::ReactionsTooFast => ApiError::too_many_requests(error.code()),
         PartyError::InvalidPin | PartyError::NameRequired | PartyError::AlreadyQueued => {
             ApiError::bad_request(error.code())
         }
@@ -1289,6 +1328,7 @@ fn save_config_cmd(state: &CommandState, events: EventEmitter, payload: Value) -
     config.playback_window = current.playback_window;
     config.save();
     events.0.set_monitor_gain(config.mic_monitor_gain());
+    events.0.set_monitor_echo(config.mic_echo());
     emit_party(state, &events);
     if config.auto_analyze() && !was_auto_analyze {
         let _ = app_core::enqueue(SongTarget::Filter {

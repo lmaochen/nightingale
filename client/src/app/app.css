@@ -137,6 +137,8 @@
 @theme {
   --animate-request-bar: request-bar 0.9s ease-in-out infinite;
   --animate-request-shimmer: request-shimmer 1.4s ease-in-out infinite;
+  --animate-party-reaction: party-reaction 2.8s ease-out forwards;
+  --animate-party-reaction-fade: party-reaction-fade 2s ease-out forwards;
 
   @keyframes request-bar {
     0%,
@@ -156,6 +158,38 @@
 
     to {
       transform: translateX(300%);
+    }
+  }
+
+  @keyframes party-reaction {
+    0% {
+      transform: translateY(0) scale(0.6);
+      opacity: 0;
+    }
+
+    15% {
+      transform: translateY(-8vh) scale(1);
+      opacity: 1;
+    }
+
+    70% {
+      opacity: 1;
+    }
+
+    100% {
+      transform: translateY(-60vh) scale(1);
+      opacity: 0;
+    }
+  }
+
+  @keyframes party-reaction-fade {
+    0%,
+    60% {
+      opacity: 1;
+    }
+
+    100% {
+      opacity: 0;
     }
   }
 }

@@ -62,6 +62,7 @@ const GUEST_COMMANDS: &[&str] = &[
     "party_queue_move",
     "party_playback_command",
     "party_playback_control",
+    "party_reaction",
 ];
 
 /// Who the current request belongs to.

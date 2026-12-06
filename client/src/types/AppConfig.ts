@@ -140,5 +140,29 @@ export type AppConfig = {
    * Start playback after instrumental decode and attach vocals when ready.
    */
   playback_fast_start_instrumental_first: boolean | null;
+  /**
+   * Rate each lyric line and count streaks of good lines during playback.
+   */
+  playback_line_feedback: boolean | null;
+  /**
+   * Show a detailed breakdown of the performance on the results screen.
+   */
+  playback_result_breakdown: boolean | null;
+  /**
+   * Score rap and hip-hop songs on singing at the right time, not on pitch.
+   */
+  playback_rhythm_scoring: boolean | null;
+  /**
+   * Add an echo to the monitored microphone.
+   */
+  mic_echo: boolean | null;
+  /**
+   * Take turns between party guests instead of first come, first served.
+   */
+  karaoke_fair_rotation: boolean | null;
+  /**
+   * Let party guests send reactions to the screen from their phones.
+   */
+  karaoke_reactions: boolean | null;
   analyzer_setup_version: number | null;
 };

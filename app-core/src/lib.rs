@@ -58,7 +58,8 @@ pub use lyrics::{
 };
 pub use media_server::{MediaEndpoint, local_media_roots};
 pub use party::{
-    PartyError, PartyGuest, PartyRules, PartySession, PartySnapshot, PartyStage, PartyTicket,
+    PartyError, PartyGuest, PartyReaction, PartyRules, PartySession, PartySnapshot, PartyStage,
+    PartyTicket,
 };
 pub use playback::{
     AudioPaths, CacheWarmupStatus, PixabayVideoDownloaded, PlaybackWarmupStatus, ShiftDone,

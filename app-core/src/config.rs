@@ -303,6 +303,24 @@ pub struct AppConfig {
     pub playback_sticky_predecode: Option<bool>,
     /// Start playback after instrumental decode and attach vocals when ready.
     pub playback_fast_start_instrumental_first: Option<bool>,
+    /// Rate each lyric line and count streaks of good lines during playback.
+    #[serde(default)]
+    pub playback_line_feedback: Option<bool>,
+    /// Show a detailed breakdown of the performance on the results screen.
+    #[serde(default)]
+    pub playback_result_breakdown: Option<bool>,
+    /// Score rap and hip-hop songs on singing at the right time, not on pitch.
+    #[serde(default)]
+    pub playback_rhythm_scoring: Option<bool>,
+    /// Add an echo to the monitored microphone.
+    #[serde(default)]
+    pub mic_echo: Option<bool>,
+    /// Take turns between party guests instead of first come, first served.
+    #[serde(default)]
+    pub karaoke_fair_rotation: Option<bool>,
+    /// Let party guests send reactions to the screen from their phones.
+    #[serde(default)]
+    pub karaoke_reactions: Option<bool>,
     #[serde(default)]
     pub analyzer_setup_version: Option<u32>,
 }
@@ -392,6 +410,12 @@ impl Default for AppConfig {
             playback_warmup_cache_enabled: None,
             playback_sticky_predecode: None,
             playback_fast_start_instrumental_first: None,
+            playback_line_feedback: None,
+            playback_result_breakdown: None,
+            playback_rhythm_scoring: None,
+            mic_echo: None,
+            karaoke_fair_rotation: None,
+            karaoke_reactions: None,
             analyzer_setup_version: None,
         }
     }
@@ -659,6 +683,30 @@ impl AppConfig {
 
     pub fn playback_fast_start_instrumental_first(&self) -> bool {
         self.playback_fast_start_instrumental_first.unwrap_or(false)
+    }
+
+    pub fn playback_line_feedback(&self) -> bool {
+        self.playback_line_feedback.unwrap_or(false)
+    }
+
+    pub fn playback_result_breakdown(&self) -> bool {
+        self.playback_result_breakdown.unwrap_or(false)
+    }
+
+    pub fn playback_rhythm_scoring(&self) -> bool {
+        self.playback_rhythm_scoring.unwrap_or(false)
+    }
+
+    pub fn mic_echo(&self) -> bool {
+        self.mic_echo.unwrap_or(false)
+    }
+
+    pub fn karaoke_fair_rotation(&self) -> bool {
+        self.karaoke_fair_rotation.unwrap_or(false)
+    }
+
+    pub fn karaoke_reactions(&self) -> bool {
+        self.karaoke_reactions.unwrap_or(false)
     }
 
     pub fn set_language_override(&mut self, file_hash: String, lang: String) {

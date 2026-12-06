@@ -12,12 +12,14 @@ import type { PlaybackOptions, PlaybackProgress } from '@/bridge/playback-remote
 import type { PlaybackPlayer } from '@/bridge/playback-session';
 import type { PlaybackCommand, PlaybackStatus } from '@/bridge/playback-status';
 import { isTauri } from '@/bridge/runtime';
+import { PartyReactions } from '@/features/party/components/party-reactions';
 import { PartyTicker } from '@/features/party/components/party-ticker';
 import { useNextSongPrewarm } from '@/features/party/hooks/use-next-song-prewarm';
 import { usePartyStage } from '@/features/party/hooks/use-party-stage';
 import { usePlaybackQueueQuery } from '@/features/playback-queue/use-playback-queue';
 import { Background } from '@/features/playback/components/background';
 import { ResultDialog } from '@/features/playback/components/dialogs/result';
+import { LineFeedback } from '@/features/playback/components/line-feedback';
 import { LyricsDisplay } from '@/features/playback/components/lyrics-display';
 import { PauseOverlay } from '@/features/playback/components/pause-overlay';
 import { PitchGraph } from '@/features/playback/components/pitch-graph';
@@ -29,6 +31,7 @@ import {
   themeName,
 } from '@/features/playback/components/theme';
 import { usePlaybackInput, usePlaybackResult } from '@/features/playback/hooks';
+import { usePerformanceTracking } from '@/features/playback/hooks/use-performance-tracking';
 import { usePlaybackConfigPersist } from '@/features/playback/hooks/use-playback-config-persist';
 import { usePlaybackRemote } from '@/features/playback/hooks/use-playback-remote';
 import {
@@ -54,7 +57,9 @@ import { t } from '@/i18n';
 import type { AppConfig } from '@/types/AppConfig';
 import type { Song } from '@/types/Song';
 
-export type PlaybackInnerProps = {
+const noBreakdown = (): null => null;
+
+type PlaybackInnerProps = {
   song: Song;
   config: AppConfig | null;
   queuePlayback: boolean;
@@ -147,7 +152,16 @@ function PlaybackLayout({
       : decodeFormat === 'mp3'
         ? 'MP3 (client_mp3)'
         : configuredDecodeLabel;
-  const result = usePlaybackResult(song, queuePlayback, players ?? [], booth);
+  const lineFeedback = config?.playback_line_feedback === true;
+  const resultBreakdown = config?.playback_result_breakdown === true;
+  const performance = usePerformanceTracking(segments, lineFeedback || resultBreakdown);
+  const result = usePlaybackResult(
+    song,
+    queuePlayback,
+    players ?? [],
+    booth,
+    resultBreakdown ? performance.breakdownFor : noBreakdown,
+  );
 
   usePartyStage({ fileHash: song.file_hash, title: song.title, artist: song.artist, singer });
   useNextSongPrewarm(booth ? queueEntries.at(0)?.song.file_hash : undefined);
@@ -316,9 +330,19 @@ function PlaybackLayout({
             horizontalPosition={lyricsHorizontalPosition}
             scale={lyricsScale}
             romanizationMode={lyricsRomanizationMode}
+            header={
+              lineFeedback ? (
+                <LineFeedback
+                  players={mic.players}
+                  progress={performance.progress}
+                  multiplayer={mic.multiplayer}
+                />
+              ) : null
+            }
             footer={lyricsVerticalPosition === 'bottom' ? ticker : null}
           />
           {lyricsVerticalPosition === 'center' ? ticker : null}
+          <PartyReactions lyricsSide={lyricsHorizontalPosition} />
         </>
       )}
 

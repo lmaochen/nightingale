@@ -200,6 +200,12 @@ export const appConfigSchema: z.ZodType<AppConfig> = z.object({
   playback_warmup_cache_enabled: nullableBoolean,
   playback_sticky_predecode: nullableBoolean,
   playback_fast_start_instrumental_first: nullableBoolean,
+  playback_line_feedback: nullableBoolean,
+  playback_result_breakdown: nullableBoolean,
+  playback_rhythm_scoring: nullableBoolean,
+  mic_echo: nullableBoolean,
+  karaoke_fair_rotation: nullableBoolean,
+  karaoke_reactions: nullableBoolean,
   analyzer_setup_version: nullableNumber,
 });
 
