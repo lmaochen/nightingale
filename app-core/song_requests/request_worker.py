@@ -16,14 +16,22 @@ Commands (one JSON object per stdout line):
         -> {"event": "error", "message": TEXT}
 
 A failed download is reported as {"event": "error", ...} with exit code 1.
+
+When YouTube cannot supply a song's audio, downloads fall back to a slskd
+(Soulseek) instance if NIGHTINGALE_SLSKD_URL, NIGHTINGALE_SLSKD_API_KEY and
+NIGHTINGALE_SLSKD_DOWNLOADS (slskd's download folder as seen here) are set.
 """
 
 import argparse
 import json
 import logging
+import os
 import re
+import shutil
 import subprocess
 import sys
+import time
+import uuid
 from pathlib import Path
 
 TRACK_ID_RE = re.compile(r"^[A-Za-z0-9]{22}$")
@@ -51,6 +59,12 @@ TITLE_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+SOULSEEK_SEARCH_MS = 15000
+SOULSEEK_CANDIDATES = 3
+SOULSEEK_QUEUE_SECONDS = 120
+SOULSEEK_TRANSFER_SECONDS = 300
+SOULSEEK_LENGTH_SLACK_SECONDS = 7
+SOULSEEK_MP3_BITRATE = 320
 BOT_CHECK_RE = re.compile(r"confirm you(?:'|’)?re not a bot|sign in to confirm", re.IGNORECASE)
 
 
@@ -344,6 +358,251 @@ def glob_escape(name):
     return re.sub(r"([\[\]*?])", r"[\1]", name)
 
 
+class Slskd:
+    def __init__(self, url, api_key, downloads):
+        import requests
+
+        self.base = url.rstrip("/") + "/api/v0"
+        self.downloads = Path(downloads)
+        self.session = requests.Session()
+        self.session.headers["X-API-Key"] = api_key
+
+    @staticmethod
+    def from_env():
+        url = os.environ.get("NIGHTINGALE_SLSKD_URL", "").strip()
+        api_key = os.environ.get("NIGHTINGALE_SLSKD_API_KEY", "").strip()
+        downloads = os.environ.get("NIGHTINGALE_SLSKD_DOWNLOADS", "").strip()
+        if not (url and api_key and downloads):
+            return None
+        if not re.match(r"^https?://", url):
+            raise RequestError("NIGHTINGALE_SLSKD_URL must be an http(s) URL")
+        return Slskd(url, api_key, downloads)
+
+    def call(self, method, path, body=None):
+        response = self.session.request(
+            method, self.base + path, json=body, timeout=15
+        )
+        if response.status_code >= 400:
+            raise RequestError(f"Soulseek answered {response.status_code}")
+        return response.json() if response.content else None
+
+    def search(self, text):
+        search_id = str(uuid.uuid4())
+        self.call(
+            "POST",
+            "/searches",
+            {
+                "id": search_id,
+                "searchText": text,
+                "searchTimeout": SOULSEEK_SEARCH_MS,
+                "filterResponses": True,
+            },
+        )
+        try:
+            deadline = time.monotonic() + SOULSEEK_SEARCH_MS / 1000 + 15
+            while time.monotonic() < deadline:
+                state = self.call("GET", f"/searches/{search_id}") or {}
+                if "Completed" in str(state.get("state", "")):
+                    break
+                time.sleep(1)
+            return self.call("GET", f"/searches/{search_id}/responses") or []
+        finally:
+            try:
+                self.call("DELETE", f"/searches/{search_id}")
+            except Exception:
+                pass
+
+    def fetch(self, username, remote, size):
+        batch_id = str(uuid.uuid4())
+        destination = f"nightingale-{batch_id}"
+        batch = self.call(
+            "POST",
+            "/transfers/downloads/batches",
+            {
+                "id": batch_id,
+                "username": username,
+                "files": [{"filename": remote, "size": size}],
+                "options": {"destination": destination},
+            },
+        ) or {}
+        if batch.get("failures"):
+            raise RequestError("The Soulseek peer refused the download")
+
+        folder = self.downloads / destination
+        started = time.monotonic()
+        transfer = {}
+        try:
+            while True:
+                found = self.call("GET", f"/transfers/downloads/batches/{batch_id}")
+                transfers = (found or {}).get("transfers") or []
+                transfer = transfers[0] if transfers else {}
+                state = str(transfer.get("state", ""))
+                if "Succeeded" in state:
+                    break
+                if "Completed" in state:
+                    raise RequestError("The Soulseek transfer failed")
+                waited = time.monotonic() - started
+                queued = "Queued" in state or not state
+                if queued and waited > SOULSEEK_QUEUE_SECONDS:
+                    raise RequestError("The Soulseek peer is busy")
+                if waited > SOULSEEK_TRANSFER_SECONDS:
+                    raise RequestError("The Soulseek transfer took too long")
+                time.sleep(2)
+            files = [f for f in folder.glob("*") if f.is_file()] if folder.is_dir() else []
+            if len(files) != 1:
+                raise RequestError("The Soulseek download is missing")
+            return files[0], folder
+        except Exception:
+            self.cancel(username, transfer.get("id"))
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+
+    def cancel(self, username, transfer_id):
+        if not transfer_id:
+            return
+        from urllib.parse import quote
+
+        try:
+            self.call(
+                "DELETE",
+                f"/transfers/downloads/{quote(username, safe='')}/{transfer_id}?remove=true",
+            )
+        except Exception:
+            pass
+
+
+def remote_name(remote):
+    return re.split(r"[\\/]", remote)[-1]
+
+
+def soulseek_format(file):
+    extension = (file.get("extension") or "").lower().lstrip(".")
+    if not extension:
+        extension = Path(remote_name(file.get("filename", ""))).suffix.lower().lstrip(".")
+    if extension == "flac":
+        return 1
+    if extension == "mp3" and (file.get("bitRate") or 0) >= SOULSEEK_MP3_BITRATE:
+        return 0
+    return None
+
+
+def soulseek_candidates(responses, song):
+    from rapidfuzz import fuzz
+
+    wanted_versions = {w.lower() for w in OTHER_VERSION_RE.findall(song.name)}
+    base_title = TITLE_SUFFIX_RE.sub("", song.name).strip().lower() or song.name.lower()
+    artists = [a.lower() for a in song.artists]
+    duration = float(song.duration) if song.duration else None
+    ranked = []
+
+    for response in responses:
+        if not isinstance(response, dict) or not response.get("username"):
+            continue
+        for file in response.get("files") or []:
+            remote = str(file.get("filename") or "")
+            size = file.get("size")
+            preference = soulseek_format(file)
+            if not remote or not isinstance(size, int) or preference is None:
+                continue
+            name = remote_name(remote).lower()
+            versions = {w.lower() for w in OTHER_VERSION_RE.findall(name)}
+            if versions - wanted_versions:
+                continue
+            if fuzz.partial_ratio(base_title, name) < 90:
+                continue
+            if artists and not any(
+                fuzz.partial_ratio(a, remote.lower()) >= 85 for a in artists
+            ):
+                continue
+            length = file.get("length")
+            if duration and isinstance(length, (int, float)):
+                if abs(length - duration) > SOULSEEK_LENGTH_SLACK_SECONDS:
+                    continue
+            ranked.append(
+                (
+                    (
+                        not response.get("hasFreeUploadSlot"),
+                        preference,
+                        not isinstance(length, (int, float)),
+                        response.get("queueLength") or 0,
+                        -(response.get("uploadSpeed") or 0),
+                    ),
+                    response["username"],
+                    remote,
+                    size,
+                )
+            )
+
+    ranked.sort(key=lambda item: item[0])
+    return [item[1:] for item in ranked[:SOULSEEK_CANDIDATES]]
+
+
+def tag_audio(ffmpeg, source, target, song):
+    command = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        str(source),
+        "-map",
+        "0:a",
+        "-map",
+        "0:v?",
+        "-c",
+        "copy",
+        "-metadata",
+        f"title={song.name}",
+        "-metadata",
+        f"artist={', '.join(song.artists)}",
+        "-metadata",
+        f"album={song.album_name or ''}",
+        str(target),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RequestError("Could not tag the Soulseek download")
+
+
+def download_soulseek(slskd, song, out_dir, ffmpeg):
+    emit({"event": "stage", "stage": "matching"})
+    artist = song.artists[0] if song.artists else ""
+    title = TITLE_SUFFIX_RE.sub("", song.name).strip() or song.name
+    candidates = soulseek_candidates(slskd.search(f"{artist} {title}"), song)
+    if not candidates:
+        raise RequestError("no MP3 320 or FLAC match")
+
+    emit({"event": "stage", "stage": "downloading"})
+    stem = safe_name(f"{', '.join(song.artists)} - {song.name}", "Untitled")
+    last_error = None
+    for username, remote, size in candidates:
+        try:
+            source, folder = slskd.fetch(username, remote, size)
+        except RequestError as error:
+            last_error = error
+            continue
+        target = out_dir / f"{stem}{source.suffix.lower()}"
+        staging = out_dir / f".{stem}.soulseek{source.suffix.lower()}"
+        try:
+            tag_audio(ffmpeg, source, staging, song)
+            staging.replace(target)
+        finally:
+            staging.unlink(missing_ok=True)
+            shutil.rmtree(folder, ignore_errors=True)
+        return target
+    raise last_error or RequestError("no peer could send the song")
+
+
+def youtube_problem(error, cookies):
+    message = error_message(error)
+    if not BOT_CHECK_RE.search(message):
+        return message
+    if cookies:
+        return "YouTube rejected the download; the YouTube cookies have expired, replace them"
+    return "YouTube blocked the download from this server; add YouTube cookies to allow it"
+
+
 def download(track_id, out_dir, ffmpeg, video, cookies):
     from spotdl.types.song import Song
 
@@ -367,9 +626,29 @@ def download(track_id, out_dir, ffmpeg, video, cookies):
     emit({"event": "stage", "stage": "matching"})
     song = Song.from_url(f"https://open.spotify.com/track/{track_id}")
 
-    path = download_video(song, out_dir, ffmpeg, cookies) if video else None
+    path = None
+    youtube_error = None
+    if video:
+        try:
+            path = download_video(song, out_dir, ffmpeg, cookies)
+        except Exception as error:
+            youtube_error = error
     if path is None:
-        path = download_audio(spotdl, song)
+        try:
+            path = download_audio(spotdl, song)
+        except Exception as error:
+            youtube_error = error
+    if path is None:
+        slskd = Slskd.from_env()
+        problem = youtube_problem(youtube_error, cookies)
+        if slskd is None:
+            raise RequestError(problem)
+        try:
+            path = download_soulseek(slskd, song, out_dir, ffmpeg)
+        except Exception as error:
+            raise RequestError(
+                f"YouTube: {problem[:140]}. Soulseek: {error_message(error)[:140]}"
+            )
     return path.relative_to(out_dir).as_posix()
 
 
@@ -388,12 +667,6 @@ def serve(ffmpeg):
 
 def error_message(error):
     return (str(error).strip() or type(error).__name__)[:300]
-
-
-def bot_check_message(args):
-    if getattr(args, "cookies", None):
-        return "YouTube rejected the download; the YouTube cookies have expired, replace them"
-    return "YouTube blocked the download from this server; add YouTube cookies to allow it"
 
 
 def main():
@@ -422,10 +695,7 @@ def main():
             )
             emit({"event": "done", "file": name})
     except Exception as error:
-        message = error_message(error)
-        if BOT_CHECK_RE.search(message):
-            message = bot_check_message(args)
-        emit({"event": "error", "message": message})
+        emit({"event": "error", "message": error_message(error)})
         sys.exit(1)
 
 

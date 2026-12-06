@@ -134,6 +134,32 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+@theme {
+  --animate-request-bar: request-bar 0.9s ease-in-out infinite;
+  --animate-request-shimmer: request-shimmer 1.4s ease-in-out infinite;
+
+  @keyframes request-bar {
+    0%,
+    100% {
+      transform: scaleY(0.3);
+    }
+
+    50% {
+      transform: scaleY(1);
+    }
+  }
+
+  @keyframes request-shimmer {
+    from {
+      transform: translateX(-100%);
+    }
+
+    to {
+      transform: translateX(300%);
+    }
+  }
+}
+
 @layer base {
   *[data-tauri-drag-region] {
     app-region: drag;

@@ -7,6 +7,7 @@ import { useSearch } from '@/features/menu/hooks/use-search';
 import { useMenuFocus } from '@/features/menu/providers/menu-focus-context';
 import { QueueSidebar } from '@/features/playback-queue/components/queue-sidebar';
 import { usePlaybackQueueQuery } from '@/features/playback-queue/use-playback-queue';
+import { SongRequestDownloads } from '@/features/song-requests/components/song-request-downloads';
 import { Separator } from '@/shared/components/ui/separator';
 import { useConfig } from '@/shared/config/use-config';
 import { useConfigMutation } from '@/shared/config/use-config-mutation';
@@ -211,6 +212,7 @@ export const Library = () => {
           onViewChange={(nextView) => saveConfig({ song_list_view: nextView })}
         />
         <Separator />
+        <SongRequestDownloads />
         <LibraryProgress />
         <SongList
           songs={songs}

@@ -8,7 +8,6 @@ import {
   type SongRequestAudience,
   type SongRequestJob,
   type SongRequestLookup,
-  type SongRequestStatus,
 } from '@/bridge/song-requests';
 import {
   useClearFinishedSongRequests,
@@ -16,6 +15,7 @@ import {
   useSongRequestLookup,
 } from '@/features/song-requests/mutations/use-song-request-mutations';
 import { useSongRequestQueue } from '@/features/song-requests/queries/use-song-request-queue';
+import { statusLabel } from '@/features/song-requests/utils/status-label';
 import { useTranslation, tp, type TranslationKey } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
@@ -37,22 +37,6 @@ const artistLine = (track: RequestTrack, unknownArtist: string): string => {
   const artists = track.artists.length > 0 ? track.artists.join(', ') : unknownArtist;
   return track.album !== null && track.album !== '' ? `${artists} · ${track.album}` : artists;
 };
-
-const STATUS_KEYS = {
-  queued: 'songRequests.status.queued',
-  preparing: 'songRequests.status.preparing',
-  matching: 'songRequests.status.matching',
-  downloading: 'songRequests.status.downloading',
-  done: 'songRequests.status.done',
-} satisfies Record<Exclude<SongRequestStatus['state'], 'failed'>, TranslationKey>;
-
-const statusLabel = (
-  status: SongRequestStatus,
-  t: ReturnType<typeof useTranslation>['t'],
-): string =>
-  status.state === 'failed'
-    ? t('songRequests.status.failed', { message: status.message })
-    : t(STATUS_KEYS[status.state]);
 
 const ListHeader = ({
   result,
