@@ -1,3 +1,4 @@
+mod auth;
 mod backgrounds;
 mod bootstrap;
 mod commands;
@@ -9,6 +10,7 @@ mod state;
 mod static_files;
 mod ws;
 
+pub use auth::AuthConfig;
 pub use events::EventBus;
 pub use state::{AppState, RemoteAddress};
 
@@ -38,7 +40,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/asset", get(media::handle_asset))
         .route("/media/:hash/:kind", get(media::handle_hashed))
         .route("/ws", any(ws::handle_upgrade))
+        .route("/api/karaoke/invite", get(auth::karaoke_invite))
+        .route("/login", get(auth::login_page).post(auth::login_submit))
+        .route("/logout", get(auth::logout))
         .fallback(static_files::handle)
+        .layer(middleware::from_fn_with_state(state.clone(), auth::gate))
         .with_state(state)
 }
 

@@ -4,11 +4,13 @@ use axum::{
         State,
     },
     response::IntoResponse,
+    Extension,
 };
 use futures_util::{sink::SinkExt, stream::StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::auth::Access;
 use crate::events::EventEnvelope;
 use crate::jukebox::{
     next_client_id, now_ms, ClientId, JukeboxParticipant, JukeboxQueueItem, JukeboxRole,
@@ -18,12 +20,14 @@ use crate::state::AppState;
 
 pub(crate) async fn handle_upgrade(
     State(state): State<AppState>,
+    access: Option<Extension<Access>>,
     upgrade: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    upgrade.on_upgrade(move |socket| run(state, socket))
+    let access = access.map_or(Access::Guest, |Extension(access)| access);
+    upgrade.on_upgrade(move |socket| run(state, socket, access))
 }
 
-async fn run(state: AppState, socket: WebSocket) {
+async fn run(state: AppState, socket: WebSocket, access: Access) {
     let client_id = next_client_id();
     tracing::debug!(%client_id, "ws connected");
 
@@ -82,7 +86,7 @@ async fn run(state: AppState, socket: WebSocket) {
             while let Some(msg) = receiver.next().await {
                 let Ok(msg) = msg else { break };
                 if let Message::Text(text) = msg {
-                    handle_client_message(&state, client_id, &text).await;
+                    handle_client_message(&state, client_id, access, &text).await;
                 } else if let Message::Close(_) = msg {
                     break;
                 }
@@ -243,7 +247,7 @@ fn can_admin(state: &JukeboxState, client_id: ClientId) -> bool {
     state.host == Some(client_id)
 }
 
-async fn handle_client_message(state: &AppState, client_id: ClientId, raw: &str) {
+async fn handle_client_message(state: &AppState, client_id: ClientId, access: Access, raw: &str) {
     let Ok(frame) = serde_json::from_str::<ClientFrame>(raw) else {
         tracing::trace!("dropping malformed ws frame: {raw}");
         return;
@@ -337,6 +341,16 @@ async fn handle_client_message(state: &AppState, client_id: ClientId, raw: &str)
                     "jukebox.deny",
                     &DenyMessage {
                         reason: "name-required",
+                    },
+                );
+                return;
+            }
+
+            if as_host && access != Access::Admin {
+                state.events.emit(
+                    "jukebox.deny",
+                    &DenyMessage {
+                        reason: "host-requires-login",
                     },
                 );
                 return;

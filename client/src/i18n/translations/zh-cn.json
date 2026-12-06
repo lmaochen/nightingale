@@ -770,5 +770,8 @@
   "playback.hud.monitor": "监听",
   "playback.hud.settings": "设置",
   "settings.constants.library": "曲库",
-  "settings.constants.karaoke": "卡拉OK"
+  "settings.constants.karaoke": "卡拉OK",
+  "karaoke.host.scanToJoin": "扫码加入",
+  "karaoke.host.scanToJoinDescription": "来宾用手机扫描此码即可进入大厅，无需密码。",
+  "karaoke.host.inviteQrAlt": "卡拉OK来宾邀请链接的二维码"
 }

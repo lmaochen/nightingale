@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2Icon } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import {
@@ -96,7 +97,9 @@ function pendingArtist(song: DowntifySong): string {
 export function KaraokeJoinPage() {
   const { connected, snapshot, me, actions } = useJukeboxSession();
   const [name, setName] = useState(DEFAULT_JOIN_NAME);
-  const [pin, setPin] = useState('');
+  const [searchParams] = useSearchParams();
+  const invitePin = searchParams.get('pin') ?? '';
+  const [pin, setPin] = useState(invitePin);
   const [query, setQuery] = useState('');
   const [artistQuery, setArtistQuery] = useState('');
   const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
@@ -429,7 +432,9 @@ export function KaraokeJoinPage() {
             {me ? `Joined as ${me.display_name}` : 'Not joined'}
           </p>
           <div className="mt-3 flex flex-col gap-2 md:flex-row">
-            <Input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="Join code" />
+            {invitePin === '' && (
+              <Input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="Join code" />
+            )}
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
             <Button onClick={joinSession}>Join</Button>
           </div>

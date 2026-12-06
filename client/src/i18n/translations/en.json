@@ -770,5 +770,8 @@
   "playback.hud.monitor": "Monitor",
   "playback.hud.settings": "Settings",
   "settings.constants.library": "Library",
-  "settings.constants.karaoke": "Karaoke"
+  "settings.constants.karaoke": "Karaoke",
+  "karaoke.host.scanToJoin": "Scan to join",
+  "karaoke.host.scanToJoinDescription": "Guests scan this with their phone to join the lobby. No password needed.",
+  "karaoke.host.inviteQrAlt": "QR code for the karaoke guest invite link"
 }

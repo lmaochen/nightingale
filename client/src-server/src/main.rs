@@ -5,7 +5,7 @@ use clap::Parser;
 use server::{AppState, EventBus};
 use tracing_subscriber::EnvFilter;
 
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(name = "server", about = "Nightingale self-hosted web server.")]
 struct Args {
     /// Address to bind the HTTP/WS listener to.
@@ -29,6 +29,12 @@ struct Args {
     /// mapping or a proxy forwarding to a loopback bind.
     #[arg(long, env = "NIGHTINGALE_REMOTE_URL")]
     remote_url: Option<String>,
+
+    /// Require this password for the full app. Guests join the karaoke lobby
+    /// through the QR invite on the host screen without it. Unset or empty
+    /// leaves the server open. Equivalent to `NIGHTINGALE_PASSWORD=...`.
+    #[arg(long, env = "NIGHTINGALE_PASSWORD", hide_env_values = true)]
+    password: Option<String>,
 }
 
 #[tokio::main(flavor = "multi_thread")]
@@ -76,7 +82,17 @@ async fn main() -> Result<(), String> {
         server::RemoteAddress::new(args.bind, args.remote_url.clone()),
         data.is_some(),
         library.is_some(),
-    );
+    )
+    .with_auth(server::AuthConfig::from_password(
+        args.password.as_deref().unwrap_or_default(),
+    ));
+    if state_has_auth(args.password.as_deref()) {
+        tracing::info!("password sign-in enabled; guests join via the host QR invite");
+    } else {
+        tracing::warn!(
+            "NIGHTINGALE_PASSWORD is not set; the server is open to anyone who can reach it"
+        );
+    }
 
     let app = server::router(state);
 
@@ -129,6 +145,10 @@ fn pin_folder_library(path: &str) {
         "pinned library to folder from NIGHTINGALE_LIBRARY_PATH"
     );
     app_core::start_scan();
+}
+
+fn state_has_auth(password: Option<&str>) -> bool {
+    password.is_some_and(|password| !password.is_empty())
 }
 
 fn dotenvy_quiet() -> std::io::Result<()> {

@@ -7,6 +7,7 @@ use app_api::CommandState;
 use app_core::{RemoteControl, RemoteInfo};
 use axum::http::HeaderMap;
 
+use crate::auth::AuthConfig;
 use crate::events::EventBus;
 use crate::jukebox::JukeboxStore;
 
@@ -46,6 +47,8 @@ pub struct AppState {
     address: RemoteAddress,
     pub data_path_pinned: bool,
     pub library_pinned: bool,
+    /// Password gate; `None` leaves the server open (desktop / LAN installs).
+    pub(crate) auth: Option<Arc<AuthConfig>>,
 }
 
 impl AppState {
@@ -74,7 +77,20 @@ impl AppState {
             address,
             data_path_pinned,
             library_pinned,
+            auth: None,
         }
+    }
+
+    /// Requires a password for the full app and issues guest invite links.
+    #[must_use]
+    pub fn with_auth(mut self, auth: Option<Arc<AuthConfig>>) -> Self {
+        self.auth = auth;
+        self
+    }
+
+    /// Public origin phones should use, e.g. `https://karaoke.example.com`.
+    pub(crate) fn public_base(&self, headers: &HeaderMap) -> Option<String> {
+        self.remote_base(headers)
     }
 
     pub fn remote_token(&self) -> String {

@@ -1,11 +1,44 @@
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
+import { loadKaraokeInvite } from '@/bridge/karaoke-invite';
 import { useJukeboxSession } from '@/features/playback/hooks/use-jukebox-session';
+import { t, useTranslation } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import { useConfig } from '@/shared/config/use-config';
 
 const DEFAULT_HOST_NAME = 'Host';
+const KARAOKE_INVITE = ['karaoke-invite'];
+
+const qrDataUrl = (svg: string): string => `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+
+function GuestInvite({ pin }: { pin: string }) {
+  useTranslation();
+  const { data } = useQuery({
+    queryKey: [...KARAOKE_INVITE, pin],
+    queryFn: loadKaraokeInvite,
+    retry: false,
+  });
+
+  if (typeof data?.qrSvg !== 'string' || data.qrSvg === '') {
+    return null;
+  }
+
+  return (
+    <div className="mt-6 flex flex-col items-center gap-2">
+      <div className="size-48 rounded-xl bg-white p-3 shadow-sm ring-1 ring-black/10 sm:size-56">
+        <img
+          src={qrDataUrl(data.qrSvg)}
+          alt={t('karaoke.host.inviteQrAlt')}
+          className="size-full"
+        />
+      </div>
+      <p className="text-base font-medium">{t('karaoke.host.scanToJoin')}</p>
+      <p className="max-w-sm text-sm text-white/60">{t('karaoke.host.scanToJoinDescription')}</p>
+    </div>
+  );
+}
 
 export function KaraokeHostPage() {
   const { data: config } = useConfig();
@@ -76,6 +109,7 @@ export function KaraokeHostPage() {
             : 'Guests can queue songs from their phones'}
         </p>
         <p className="mt-2 text-base text-white/70">Join code: {snapshot?.session_pin ?? pin}</p>
+        <GuestInvite pin={snapshot?.session_pin ?? pin} />
         {hostOccupied && (
           <p className="mt-3 text-sm text-amber-300">
             Host is already claimed by another device. Close that session, then reload this page.

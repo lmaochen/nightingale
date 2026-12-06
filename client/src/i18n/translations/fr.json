@@ -770,5 +770,8 @@
   "playback.hud.monitor": "Retour micro",
   "playback.hud.settings": "Réglages",
   "settings.constants.library": "Bibliothèque",
-  "settings.constants.karaoke": "Karaoké"
+  "settings.constants.karaoke": "Karaoké",
+  "karaoke.host.scanToJoin": "Scanner pour rejoindre",
+  "karaoke.host.scanToJoinDescription": "Les invités scannent ce code avec leur téléphone pour rejoindre le salon. Aucun mot de passe requis.",
+  "karaoke.host.inviteQrAlt": "Code QR du lien d’invitation karaoké"
 }
