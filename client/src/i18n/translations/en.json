@@ -76,6 +76,7 @@
   "library.emptyLibrary.selectFolder": "Select folder",
   "library.emptyLibrary.theConfiguredMusicFolderIsDescription": "The configured music folder is empty or still being scanned. Add supported files to it, then rescan from the sidebar.",
   "library.libraryProgress.connectingToSource": "Connecting to {{source}}…",
+  "library.libraryProgress.sourceEmpty": "No songs found in {{source}}. Add supported files, then rescan from the sidebar.",
   "library.libraryToolbar.aiAligned": "AI Aligned",
   "library.libraryToolbar.allStatuses": "All statuses",
   "library.libraryToolbar.allTypes": "All types",

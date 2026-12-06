@@ -76,6 +76,7 @@
   "library.emptyLibrary.selectFolder": "选择文件夹",
   "library.emptyLibrary.theConfiguredMusicFolderIsDescription": "配置的音乐文件夹为空或仍在扫描。请添加支持的文件，然后从侧边栏重新扫描。",
   "library.libraryProgress.connectingToSource": "正在连接 {{source}}…",
+  "library.libraryProgress.sourceEmpty": "在 {{source}} 中未找到歌曲。请添加支持的文件，然后从侧边栏重新扫描。",
   "library.libraryToolbar.aiAligned": "AI 对齐",
   "library.libraryToolbar.allStatuses": "全部状态",
   "library.libraryToolbar.allTypes": "全部类型",

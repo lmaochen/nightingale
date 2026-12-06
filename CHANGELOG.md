@@ -26,6 +26,7 @@ below.
 
 ### Fixes
 
+- An empty library folder now says no songs were found once the scan finishes, instead of showing “Connecting…” forever.
 - Lyric lines now scale with viewport width and balance wrapped lines, so medium-length sentences no longer strand their last word on a new line.
 - The desktop window bar stays visible and usable while the setup wizard or the small-screen sidebar menu is open, and it no longer takes up space over the playback screen.
 - The phone queue link now keeps the same address across launches, so a QR code scanned earlier keeps working. A phone that scans a new code is also no longer turned away as "remote link is not valid" because of a cookie left from an earlier code.

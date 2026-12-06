@@ -7,4 +7,5 @@ export type SongsMeta = {
   songs_count: number;
   videos_count: number;
   analyzed_count: number;
+  scanning: boolean;
 };

@@ -32,20 +32,29 @@ export const LibraryProgress = () => {
     return null;
   }
 
-  const { count, processed_count, folder } = meta;
+  const { count, processed_count, folder, scanning } = meta;
 
   // Pre-first-page window: scan kicked off (folder label set) but the source
   // hasn't told us how big the catalogue is yet, so the determinate bar
   // would be `max=0`. Show an indeterminate "Connecting…" hint so the user
   // knows something is happening during the initial round-trip (Jellyfin
-  // `/Items`, Navidrome `getAlbumList2`, Plex section metadata).
+  // `/Items`, Navidrome `getAlbumList2`, Plex section metadata). Once the
+  // scan has finished with nothing found, say so instead.
   if (folder && count === 0 && processed_count === 0) {
+    const source = sourceLabel(config?.library_source);
+
+    if (!scanning) {
+      return (
+        <p className="text-xs text-muted-foreground">
+          {t('library.libraryProgress.sourceEmpty', { source })}
+        </p>
+      );
+    }
+
     return (
       <div className="flex items-center gap-1 text-xs text-muted-foreground">
         <LoaderCircleIcon className="size-3 animate-spin" />
-        {t('library.libraryProgress.connectingToSource', {
-          source: sourceLabel(config?.library_source),
-        })}
+        {t('library.libraryProgress.connectingToSource', { source })}
       </div>
     );
   }

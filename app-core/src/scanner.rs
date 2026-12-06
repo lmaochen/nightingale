@@ -7,7 +7,7 @@
 //!  - exposing `SongsStore` load/load_meta entry points used by the bridge
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,22 @@ use crate::{
 
 static AUTO_RESCAN_LOOP_STARTED: AtomicBool = AtomicBool::new(false);
 static DOWNTIFY_QUEUE_LOOP_STARTED: AtomicBool = AtomicBool::new(false);
+static SCANS_RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+struct ScanRunning;
+
+impl ScanRunning {
+    fn start() -> Self {
+        SCANS_RUNNING.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for ScanRunning {
+    fn drop(&mut self) {
+        SCANS_RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 impl SongsStore {
     pub fn load_all() -> Self {
@@ -69,7 +85,10 @@ impl SongsStore {
     }
 
     pub fn load_meta() -> SongsMeta {
-        library_db::load_meta_sql().unwrap_or_default()
+        SongsMeta {
+            scanning: SCANS_RUNNING.load(Ordering::SeqCst) > 0,
+            ..library_db::load_meta_sql().unwrap_or_default()
+        }
     }
 }
 
@@ -91,6 +110,8 @@ pub fn start_scan() {
         }
     };
 
+    let running = ScanRunning::start();
+
     // If the active source's identity changed (folder → Jellyfin, different
     // Jellyfin server, different folder path) the rows already in the DB
     // belong to a different library and would otherwise stick around — each
@@ -110,7 +131,9 @@ pub fn start_scan() {
             generation: scan_generation,
             cache: &cache,
         };
-        if let Err(e) = source.scan(&ctx) {
+        let scanned = source.scan(&ctx);
+        drop(running);
+        if let Err(e) = scanned {
             warn!("[scanner] Scan failed: {e}");
             return;
         }

@@ -70,6 +70,7 @@ pub(crate) fn load_meta_sql() -> Result<SongsMeta, NightingaleError> {
             songs_count: songs_count as usize,
             videos_count: videos_count as usize,
             analyzed_count: analyzed_count as usize,
+            scanning: false,
         })
     })
 }

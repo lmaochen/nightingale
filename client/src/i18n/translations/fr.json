@@ -76,6 +76,7 @@
   "library.emptyLibrary.selectFolder": "Choisir un dossier",
   "library.emptyLibrary.theConfiguredMusicFolderIsDescription": "Le dossier musical configuré est vide ou son analyse est en cours. Ajoutez-y des fichiers compatibles, puis relancez la recherche depuis la barre latérale.",
   "library.libraryProgress.connectingToSource": "Connexion à {{source}}…",
+  "library.libraryProgress.sourceEmpty": "Aucune chanson trouvée dans {{source}}. Ajoutez des fichiers pris en charge, puis relancez l’analyse depuis la barre latérale.",
   "library.libraryToolbar.aiAligned": "Aligné par IA",
   "library.libraryToolbar.allStatuses": "Tous les états",
   "library.libraryToolbar.allTypes": "Tous les types",

@@ -95,4 +95,6 @@ pub struct SongsMeta {
     pub songs_count: usize,
     pub videos_count: usize,
     pub analyzed_count: usize,
+    #[serde(default)]
+    pub scanning: bool,
 }

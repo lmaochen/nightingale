@@ -203,6 +203,7 @@ export const songsMetaSchema: z.ZodType<SongsMeta> = z.object({
   songs_count: z.number(),
   videos_count: z.number(),
   analyzed_count: z.number(),
+  scanning: z.boolean(),
 });
 
 const usdxBundleSchema: z.ZodType<UsdxBundle> = z.object({

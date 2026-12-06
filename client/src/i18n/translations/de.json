@@ -76,6 +76,7 @@
   "library.emptyLibrary.selectFolder": "Ordner auswählen",
   "library.emptyLibrary.theConfiguredMusicFolderIsDescription": "Der eingerichtete Musikordner ist leer oder wird noch durchsucht. Füge unterstützte Dateien hinzu und starte dann das Neueinlesen in der Seitenleiste.",
   "library.libraryProgress.connectingToSource": "Verbindung zu {{source}}…",
+  "library.libraryProgress.sourceEmpty": "Keine Songs in {{source}} gefunden. Füge unterstützte Dateien hinzu und starte dann in der Seitenleiste einen neuen Scan.",
   "library.libraryToolbar.aiAligned": "KI-ausgerichtet",
   "library.libraryToolbar.allStatuses": "Alle Status",
   "library.libraryToolbar.allTypes": "Alle Typen",
