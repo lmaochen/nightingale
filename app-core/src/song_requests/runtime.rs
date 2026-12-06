@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use super::{LookupResult, SongRequestError};
 use crate::{
-    cache::vendor_dir,
+    cache::{default_nightingale_dir, vendor_dir},
     vendor::{ffmpeg_path, silent_command, uv_path},
 };
 
@@ -22,6 +22,7 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(120);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MAX_LINE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ERROR_CHARS: usize = 300;
+const YOUTUBE_COOKIES_FILE: &str = "youtube-cookies.txt";
 
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
@@ -298,6 +299,11 @@ pub(super) fn download(
     ];
     if video {
         args.push("--video".into());
+    }
+    let cookies = default_nightingale_dir().join(YOUTUBE_COOKIES_FILE);
+    if cookies.is_file() {
+        args.push("--cookies".into());
+        args.push(cookies.into_os_string());
     }
 
     let mut file = None;

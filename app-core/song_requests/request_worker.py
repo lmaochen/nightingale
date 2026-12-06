@@ -7,7 +7,7 @@ Commands (one JSON object per stdout line):
         -> {"kind", "title", "total", "tracks": [{"id", "title", "artists",
            "album", "duration_ms"}]}
 
-    download --id TRACK_ID --out-dir DIR --ffmpeg PATH [--video]
+    download --id TRACK_ID --out-dir DIR --ffmpeg PATH [--video] [--cookies FILE]
         -> {"event": "stage", "stage": "matching" | "downloading"}
         -> {"event": "done", "file": PATH_RELATIVE_TO_OUT_DIR}
         -> {"event": "error", "message": TEXT}
@@ -48,6 +48,7 @@ TITLE_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+BOT_CHECK_RE = re.compile(r"confirm you(?:'|’)?re not a bot|sign in to confirm", re.IGNORECASE)
 
 
 PROTOCOL_OUT = sys.stdout
@@ -257,7 +258,7 @@ def tag_video(ffmpeg, source, target, song):
         raise RequestError("Could not tag the downloaded video")
 
 
-def download_video(song, out_dir, ffmpeg):
+def download_video(song, out_dir, ffmpeg, cookies):
     from ytmusicapi import YTMusic
     from yt_dlp import YoutubeDL
 
@@ -291,6 +292,8 @@ def download_video(song, out_dir, ffmpeg):
         "no_warnings": True,
         "noprogress": True,
     }
+    if cookies:
+        options["cookiefile"] = cookies
 
     emit({"event": "stage", "stage": "downloading"})
     try:
@@ -303,14 +306,23 @@ def download_video(song, out_dir, ffmpeg):
     finally:
         for leftover in artist_dir.glob(f"{glob_escape(staging.name)}*"):
             leftover.unlink(missing_ok=True)
+        if not target.exists():
+            remove_if_empty(artist_dir)
     return target
+
+
+def remove_if_empty(directory):
+    try:
+        directory.rmdir()
+    except OSError:
+        pass
 
 
 def glob_escape(name):
     return re.sub(r"([\[\]*?])", r"[\1]", name)
 
 
-def download(track_id, out_dir, ffmpeg, video):
+def download(track_id, out_dir, ffmpeg, video, cookies):
     from spotdl.types.song import Song
 
     if not TRACK_ID_RE.match(track_id):
@@ -327,15 +339,22 @@ def download(track_id, out_dir, ffmpeg, video):
             "threads": 1,
             "simple_tui": True,
             "log_level": "ERROR",
+            "cookie_file": cookies,
         },
     )
     emit({"event": "stage", "stage": "matching"})
     song = Song.from_url(f"https://open.spotify.com/track/{track_id}")
 
-    path = download_video(song, out_dir, ffmpeg) if video else None
+    path = download_video(song, out_dir, ffmpeg, cookies) if video else None
     if path is None:
         path = download_audio(spotdl, song)
     return path.relative_to(out_dir).as_posix()
+
+
+def bot_check_message(args):
+    if getattr(args, "cookies", None):
+        return "YouTube rejected the download; the YouTube cookies have expired, replace them"
+    return "YouTube blocked the download from this server; add YouTube cookies to allow it"
 
 
 def main():
@@ -354,16 +373,21 @@ def main():
     download_cmd.add_argument("--out-dir", required=True)
     download_cmd.add_argument("--ffmpeg", required=True)
     download_cmd.add_argument("--video", action="store_true")
+    download_cmd.add_argument("--cookies")
 
     args = parser.parse_args()
     try:
         if args.command == "lookup":
             emit(lookup(args.query.strip(), max(1, args.limit), args.ffmpeg))
         else:
-            name = download(args.id, args.out_dir, args.ffmpeg, args.video)
+            name = download(
+                args.id, args.out_dir, args.ffmpeg, args.video, args.cookies
+            )
             emit({"event": "done", "file": name})
     except Exception as error:
         message = str(error).strip() or type(error).__name__
+        if BOT_CHECK_RE.search(message):
+            message = bot_check_message(args)
         emit({"event": "error", "message": message[:300]})
         sys.exit(1)
 
