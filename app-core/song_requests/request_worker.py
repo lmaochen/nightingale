@@ -2,17 +2,20 @@
 
 Commands (one JSON object per stdout line):
 
-    lookup --limit N --ffmpeg PATH -- QUERY
-        Search text, or a Spotify track/album/playlist/artist link.
+    serve --ffmpeg PATH
+        Answers lookups until stdin closes. Each stdin line is
+        {"query": TEXT, "limit": N}: search text, or a Spotify
+        track/album/playlist/artist link. Each answer is one line:
         -> {"kind", "title", "total", "tracks": [{"id", "title", "artists",
            "album", "duration_ms"}]}
+        -> {"event": "error", "message": TEXT}
 
     download --id TRACK_ID --out-dir DIR --ffmpeg PATH [--video] [--cookies FILE]
         -> {"event": "stage", "stage": "matching" | "downloading"}
         -> {"event": "done", "file": PATH_RELATIVE_TO_OUT_DIR}
         -> {"event": "error", "message": TEXT}
 
-Every failure is reported as {"event": "error", ...} with exit code 1.
+A failed download is reported as {"event": "error", ...} with exit code 1.
 """
 
 import argparse
@@ -52,6 +55,7 @@ BOT_CHECK_RE = re.compile(r"confirm you(?:'|’)?re not a bot|sign in to confirm
 
 
 PROTOCOL_OUT = sys.stdout
+SEARCH_CLIENT = None
 
 
 class RequestError(Exception):
@@ -115,19 +119,37 @@ def search_payload(item):
     )
 
 
-def lookup(query, limit, ffmpeg):
+def search_tracks(query):
+    global SEARCH_CLIENT
+    from spotapi.song import Song as SpotifySearch
+    from SpotipyFree.Formatter import SpotifyFormatter
+
+    if SEARCH_CLIENT is None:
+        SEARCH_CLIENT = SpotifySearch()
+    raw = SEARCH_CLIENT.query_songs(query, limit=SEARCH_LIMIT)
+    items = raw["data"]["searchV2"]["tracksV2"]["items"]
+    tracks = []
+    for item in items:
+        data = (item.get("item") or {}).get("data") or {}
+        if data.get("__typename") != "Track":
+            continue
+        artists = SpotifyFormatter.formatArtists(data["artists"]["items"])
+        payload = search_payload(SpotifyFormatter.formatTrack(data, artists))
+        if payload:
+            tracks.append(payload)
+    return tracks
+
+
+def lookup(query, limit):
     from spotdl.types.album import Album
     from spotdl.types.artist import Artist
     from spotdl.types.playlist import Playlist
     from spotdl.types.song import Song
 
-    init_spotdl(ffmpeg)
     link = LINK_RE.match(query)
 
     if link is None:
-        raw = Song.search(query)
-        items = (raw.get("tracks") or {}).get("items") or []
-        tracks = [t for t in (search_payload(i) for i in items[:SEARCH_LIMIT]) if t]
+        tracks = search_tracks(query)
         return {"kind": "search", "title": None, "total": len(tracks), "tracks": tracks}
 
     kind, entity_id = link.groups()
@@ -351,6 +373,23 @@ def download(track_id, out_dir, ffmpeg, video, cookies):
     return path.relative_to(out_dir).as_posix()
 
 
+def serve(ffmpeg):
+    init_spotdl(ffmpeg)
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            request = json.loads(line)
+            query = str(request["query"]).strip()
+            emit(lookup(query, max(1, int(request["limit"]))))
+        except Exception as error:
+            emit({"event": "error", "message": error_message(error)})
+
+
+def error_message(error):
+    return (str(error).strip() or type(error).__name__)[:300]
+
+
 def bot_check_message(args):
     if getattr(args, "cookies", None):
         return "YouTube rejected the download; the YouTube cookies have expired, replace them"
@@ -363,10 +402,8 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
 
-    lookup_cmd = commands.add_parser("lookup")
-    lookup_cmd.add_argument("--limit", type=int, required=True)
-    lookup_cmd.add_argument("--ffmpeg", required=True)
-    lookup_cmd.add_argument("query")
+    serve_cmd = commands.add_parser("serve")
+    serve_cmd.add_argument("--ffmpeg", required=True)
 
     download_cmd = commands.add_parser("download")
     download_cmd.add_argument("--id", required=True)
@@ -377,18 +414,18 @@ def main():
 
     args = parser.parse_args()
     try:
-        if args.command == "lookup":
-            emit(lookup(args.query.strip(), max(1, args.limit), args.ffmpeg))
+        if args.command == "serve":
+            serve(args.ffmpeg)
         else:
             name = download(
                 args.id, args.out_dir, args.ffmpeg, args.video, args.cookies
             )
             emit({"event": "done", "file": name})
     except Exception as error:
-        message = str(error).strip() or type(error).__name__
+        message = error_message(error)
         if BOT_CHECK_RE.search(message):
             message = bot_check_message(args)
-        emit({"event": "error", "message": message[:300]})
+        emit({"event": "error", "message": message})
         sys.exit(1)
 
 

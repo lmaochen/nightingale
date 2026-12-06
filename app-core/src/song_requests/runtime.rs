@@ -1,13 +1,13 @@
 use std::{
     ffi::OsString,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Component, Path, PathBuf},
-    process::{Child, Stdio},
-    sync::{Mutex, mpsc},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
+    sync::{Mutex, PoisonError, mpsc},
     time::{Duration, Instant},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{LookupResult, SongRequestError};
 use crate::{
@@ -25,6 +25,11 @@ const MAX_ERROR_CHARS: usize = 300;
 const YOUTUBE_COOKIES_FILE: &str = "youtube-cookies.txt";
 
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
+/// One long-running worker answers every lookup, so a search skips Python
+/// start-up and Spotify sign-in. Lookups take turns on this lock. The worker
+/// is replaced after any failure and exits when its stdin closes.
+static LOOKUP_WORKER: Mutex<Option<LookupWorker>> = Mutex::new(None);
 
 pub(super) enum DownloadStage {
     Matching,
@@ -82,9 +87,7 @@ fn runtime_fingerprint() -> String {
 
 /// Install the spotDL runtime on first use and keep the worker script current.
 pub(super) fn ensure_ready() -> Result<(), SongRequestError> {
-    let _guard = INSTALL_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = INSTALL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
 
     if !uv_path().is_file() || !ffmpeg_path().is_file() {
         return Err(SongRequestError::Unavailable(
@@ -159,7 +162,7 @@ fn truncate(text: &str) -> String {
     text.trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
-fn worker_command(args: &[OsString]) -> Result<Child, SongRequestError> {
+fn worker_command(args: &[OsString], stdin: Stdio) -> Result<Child, SongRequestError> {
     let mut path = vec![venv_bin_dir()];
     if let Some(existing) = std::env::var_os("PATH") {
         path.extend(std::env::split_paths(&existing));
@@ -173,28 +176,16 @@ fn worker_command(args: &[OsString]) -> Result<Child, SongRequestError> {
         .args(args)
         .env("PATH", path)
         .env("PYTHONIOENCODING", "utf-8")
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| SongRequestError::Failed(format!("Could not start the downloader: {e}")))
 }
 
-/// Run the worker and hand each stdout line to `on_line` until it exits or
-/// `timeout` passes. Lines longer than [`MAX_LINE_BYTES`] end the run.
-fn run_worker(
-    args: &[OsString],
-    timeout: Duration,
-    mut on_line: impl FnMut(&str),
-) -> Result<bool, SongRequestError> {
-    let mut child = worker_command(args)?;
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        return Err(SongRequestError::Failed(
-            "Could not read the downloader output".to_string(),
-        ));
-    };
-
+/// Forward each non-empty stdout line until the worker closes it. Lines
+/// longer than [`MAX_LINE_BYTES`] end the stream.
+fn spawn_line_reader(stdout: ChildStdout) -> (mpsc::Receiver<String>, std::thread::JoinHandle<()>) {
     let (sender, receiver) = mpsc::channel::<String>();
     let reader = std::thread::spawn(move || {
         let mut lines = BufReader::new(stdout);
@@ -217,6 +208,24 @@ fn run_worker(
             }
         }
     });
+    (receiver, reader)
+}
+
+/// Run the worker and hand each stdout line to `on_line` until it exits or
+/// `timeout` passes.
+fn run_worker(
+    args: &[OsString],
+    timeout: Duration,
+    mut on_line: impl FnMut(&str),
+) -> Result<bool, SongRequestError> {
+    let mut child = worker_command(args, Stdio::null())?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        return Err(SongRequestError::Failed(
+            "Could not read the downloader output".to_string(),
+        ));
+    };
+    let (receiver, reader) = spawn_line_reader(stdout);
 
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
@@ -252,34 +261,96 @@ fn run_worker(
     Ok(status.success())
 }
 
-pub(super) fn lookup(query: &str, limit: usize) -> Result<LookupResult, SongRequestError> {
-    let args: Vec<OsString> = vec![
-        "lookup".into(),
-        "--limit".into(),
-        limit.to_string().into(),
-        "--ffmpeg".into(),
-        ffmpeg_path().into_os_string(),
-        "--".into(),
-        query.into(),
-    ];
-    let mut result = None;
-    let mut error = None;
-    run_worker(&args, LOOKUP_TIMEOUT, |line| {
-        if let Ok(parsed) = serde_json::from_str::<LookupResult>(line) {
-            result = Some(parsed);
-        } else if let Ok(parsed) = serde_json::from_str::<WorkerError>(line) {
-            error = Some(truncate(&parsed.message));
-        }
-    })?;
-    match (result, error) {
-        (Some(result), _) => Ok(result),
-        (None, Some(message)) => Err(SongRequestError::Failed(format!(
-            "Lookup failed: {message}"
-        ))),
-        (None, None) => Err(SongRequestError::Failed(
-            "Lookup returned nothing".to_string(),
-        )),
+#[derive(Serialize)]
+struct LookupRequest<'a> {
+    query: &'a str,
+    limit: usize,
+}
+
+struct LookupWorker {
+    child: Child,
+    stdin: ChildStdin,
+    lines: mpsc::Receiver<String>,
+}
+
+impl LookupWorker {
+    fn start() -> Result<Self, SongRequestError> {
+        let args: Vec<OsString> = vec![
+            "serve".into(),
+            "--ffmpeg".into(),
+            ffmpeg_path().into_os_string(),
+        ];
+        let mut child = worker_command(&args, Stdio::piped())?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SongRequestError::Failed(
+                "Could not talk to the lookup worker".to_string(),
+            ));
+        };
+        let (lines, _reader) = spawn_line_reader(stdout);
+        Ok(Self {
+            child,
+            stdin,
+            lines,
+        })
     }
+
+    fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn ask(&mut self, query: &str, limit: usize) -> Result<LookupResult, SongRequestError> {
+        let stopped = || SongRequestError::Failed("The lookup worker stopped".to_string());
+        let request = serde_json::to_string(&LookupRequest { query, limit })
+            .map_err(|e| SongRequestError::Failed(format!("Could not send the lookup: {e}")))?;
+        writeln!(self.stdin, "{request}")
+            .and_then(|()| self.stdin.flush())
+            .map_err(|_| stopped())?;
+
+        let line = self
+            .lines
+            .recv_timeout(LOOKUP_TIMEOUT)
+            .map_err(|e| match e {
+                mpsc::RecvTimeoutError::Timeout => {
+                    SongRequestError::Failed("The lookup took too long".to_string())
+                }
+                mpsc::RecvTimeoutError::Disconnected => stopped(),
+            })?;
+        if let Ok(result) = serde_json::from_str::<LookupResult>(&line) {
+            return Ok(result);
+        }
+        let message = serde_json::from_str::<WorkerError>(&line).map_or_else(
+            |_| "unexpected answer".to_string(),
+            |e| truncate(&e.message),
+        );
+        Err(SongRequestError::Failed(format!(
+            "Lookup failed: {message}"
+        )))
+    }
+}
+
+impl Drop for LookupWorker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub(super) fn lookup(query: &str, limit: usize) -> Result<LookupResult, SongRequestError> {
+    let mut slot = LOOKUP_WORKER.lock().unwrap_or_else(PoisonError::into_inner);
+    if slot.as_mut().is_some_and(|worker| !worker.is_running()) {
+        *slot = None;
+    }
+    let worker = match slot.as_mut() {
+        Some(worker) => worker,
+        None => slot.insert(LookupWorker::start()?),
+    };
+    let result = worker.ask(query, limit);
+    if result.is_err() {
+        *slot = None;
+    }
+    result
 }
 
 pub(super) fn download(
