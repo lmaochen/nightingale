@@ -3,6 +3,7 @@
 //! spotDL runtime. Both the host and karaoke guests feed one shared queue.
 
 mod index;
+mod pending;
 mod runtime;
 
 use std::{
@@ -25,6 +26,7 @@ const MAX_TEXT_CHARS: usize = 300;
 const MAX_ARTISTS: usize = 10;
 const MAX_ACTIVE_JOBS: usize = 1000;
 const FINISHED_HISTORY: usize = 50;
+const PARALLEL_DOWNLOADS: usize = 3;
 const REQUESTS_FOLDER: &str = "Requests";
 
 #[derive(Debug)]
@@ -47,7 +49,7 @@ impl std::fmt::Display for SongRequestError {
 impl std::error::Error for SongRequestError {}
 
 /// Who placed a request. Guests are bound by the configured list limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Requester {
     Host,
@@ -158,7 +160,17 @@ pub struct EnqueueOutcome {
 struct QueueState {
     jobs: VecDeque<RequestJob>,
     next_id: u64,
-    worker_running: bool,
+    workers: usize,
+    downloaded_since_idle: bool,
+}
+
+enum NextJob {
+    Run(RequestJob),
+    /// No queued job is left; the last worker to stop rescans the library
+    /// when anything was downloaded since the queue was last idle.
+    Stop {
+        rescan: bool,
+    },
 }
 
 /// Shared download queue. Clones refer to the same queue.
@@ -241,12 +253,10 @@ impl SongRequestQueue {
             added += 1;
         }
         trim_history(&mut state.jobs);
-
-        if added > 0 && !state.worker_running {
-            state.worker_running = true;
-            let queue = self.clone();
-            std::thread::spawn(move || queue.run_worker());
+        if added > 0 {
+            pending::save(state.jobs.iter());
         }
+        self.start_workers(state);
 
         Ok(EnqueueOutcome {
             added,
@@ -254,36 +264,82 @@ impl SongRequestQueue {
         })
     }
 
-    fn set_status(&self, job_id: &str, status: RequestStatus) {
-        if let Some(job) = self.lock().jobs.iter_mut().find(|job| job.id == job_id) {
-            job.status = status;
+    /// A queue holding the requests that were unfinished at the last shutdown,
+    /// with their downloads restarted.
+    pub fn restore() -> Self {
+        let queue = Self::default();
+        let mut state = queue.lock();
+        for request in pending::load() {
+            if state
+                .jobs
+                .iter()
+                .any(|job| job.track.id == request.track.id)
+            {
+                continue;
+            }
+            state.next_id += 1;
+            let id = format!("r{}", state.next_id);
+            state.jobs.push_back(RequestJob {
+                id,
+                track: request.track,
+                requester: request.requester,
+                status: RequestStatus::Queued,
+            });
+        }
+        queue.start_workers(state);
+        queue
+    }
+
+    fn start_workers(&self, mut state: MutexGuard<'_, QueueState>) {
+        let queued = state
+            .jobs
+            .iter()
+            .filter(|job| matches!(job.status, RequestStatus::Queued))
+            .count();
+        let wanted = queued.min(PARALLEL_DOWNLOADS.saturating_sub(state.workers));
+        state.workers += wanted;
+        drop(state);
+        for _ in 0..wanted {
+            let queue = self.clone();
+            std::thread::spawn(move || queue.run_worker());
         }
     }
 
-    fn next_job(&self) -> Option<RequestJob> {
+    fn set_status(&self, job_id: &str, status: RequestStatus) {
+        let mut state = self.lock();
+        let finished = status.is_finished();
+        if let Some(job) = state.jobs.iter_mut().find(|job| job.id == job_id) {
+            job.status = status;
+        }
+        if finished {
+            pending::save(state.jobs.iter());
+        }
+    }
+
+    fn next_job(&self) -> NextJob {
         let mut state = self.lock();
         let next = state
             .jobs
             .iter_mut()
             .find(|job| matches!(job.status, RequestStatus::Queued));
-        match next {
-            Some(job) => {
-                job.status = RequestStatus::Preparing;
-                Some(job.clone())
-            }
-            None => {
-                state.worker_running = false;
-                None
-            }
+        if let Some(job) = next {
+            job.status = RequestStatus::Preparing;
+            return NextJob::Run(job.clone());
         }
+        state.workers = state.workers.saturating_sub(1);
+        let rescan = state.workers == 0 && std::mem::take(&mut state.downloaded_since_idle);
+        NextJob::Stop { rescan }
     }
 
     fn run_worker(&self) {
-        let mut downloaded_any = false;
-        while let Some(job) = self.next_job() {
+        let rescan = loop {
+            let job = match self.next_job() {
+                NextJob::Run(job) => job,
+                NextJob::Stop { rescan } => break rescan,
+            };
             let status = match self.process(&job) {
                 Ok(file_name) => {
-                    downloaded_any = true;
+                    self.lock().downloaded_since_idle = true;
                     scanner::start_scan_if_idle();
                     RequestStatus::Done { file_name }
                 }
@@ -295,8 +351,8 @@ impl SongRequestQueue {
                 }
             };
             self.set_status(&job.id, status);
-        }
-        if downloaded_any {
+        };
+        if rescan {
             scanner::start_scan();
         }
     }

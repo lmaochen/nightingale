@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     path::{Component, Path},
+    sync::{Mutex, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,9 @@ use tracing::warn;
 
 const INDEX_FILE: &str = ".nightingale-requests.json";
 const INDEX_VERSION: u32 = 1;
+
+/// Downloads finish in parallel; each update reads and rewrites the index.
+static INDEX_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
 struct RequestIndex {
@@ -66,6 +70,7 @@ pub(super) fn record(dir: &Path, track_id: &str, relative: &str) {
     if !is_relative_inside(relative) {
         return;
     }
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(mut index) = load(dir) else {
         return;
     };

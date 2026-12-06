@@ -56,7 +56,7 @@ impl CommandState {
             playback_progress: Arc::new(Mutex::new(PlaybackProgress::default())),
             playback_options: Arc::new(Mutex::new(PlaybackOptions::default())),
             remote_microphones: Arc::new(Mutex::new(Vec::new())),
-            song_requests: SongRequestQueue::default(),
+            song_requests: SongRequestQueue::restore(),
         }
     }
 

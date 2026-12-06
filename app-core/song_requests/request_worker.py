@@ -17,9 +17,10 @@ Commands (one JSON object per stdout line):
 
 A failed download is reported as {"event": "error", ...} with exit code 1.
 
-When YouTube cannot supply a song's audio, downloads fall back to a slskd
-(Soulseek) instance if NIGHTINGALE_SLSKD_URL, NIGHTINGALE_SLSKD_API_KEY and
-NIGHTINGALE_SLSKD_DOWNLOADS (slskd's download folder as seen here) are set.
+Song audio comes from a slskd (Soulseek) instance first when
+NIGHTINGALE_SLSKD_URL, NIGHTINGALE_SLSKD_API_KEY and NIGHTINGALE_SLSKD_DOWNLOADS
+(slskd's download folder as seen here) are set, and from YouTube otherwise.
+Music videos always come from YouTube.
 """
 
 import argparse
@@ -66,6 +67,7 @@ SOULSEEK_TRANSFER_SECONDS = 300
 SOULSEEK_LENGTH_SLACK_SECONDS = 7
 SOULSEEK_MP3_BITRATE = 320
 SOULSEEK_MAX_BYTES = 250 * 1024 * 1024
+SOULSEEK_START_ATTEMPTS = 6
 BOT_CHECK_RE = re.compile(r"confirm you(?:'|’)?re not a bot|sign in to confirm", re.IGNORECASE)
 
 
@@ -393,6 +395,10 @@ def glob_escape(name):
     return re.sub(r"([\[\]*?])", r"[\1]", name)
 
 
+class SlskdBusy(RequestError):
+    pass
+
+
 class Slskd:
     def __init__(self, url, api_key, downloads):
         import requests
@@ -417,22 +423,28 @@ class Slskd:
         response = self.session.request(
             method, self.base + path, json=body, timeout=15
         )
+        if response.status_code == 429:
+            raise SlskdBusy()
         if response.status_code >= 400:
             raise RequestError(f"Soulseek answered {response.status_code}")
         return response.json() if response.content else None
 
     def search(self, text):
         search_id = str(uuid.uuid4())
-        self.call(
-            "POST",
-            "/searches",
-            {
-                "id": search_id,
-                "searchText": text,
-                "searchTimeout": SOULSEEK_SEARCH_MS,
-                "filterResponses": True,
-            },
-        )
+        body = {
+            "id": search_id,
+            "searchText": text,
+            "searchTimeout": SOULSEEK_SEARCH_MS,
+            "filterResponses": True,
+        }
+        for attempt in range(SOULSEEK_START_ATTEMPTS):
+            try:
+                self.call("POST", "/searches", body)
+                break
+            except SlskdBusy:
+                if attempt == SOULSEEK_START_ATTEMPTS - 1:
+                    raise RequestError("Soulseek is busy")
+                time.sleep(1 + attempt)
         try:
             deadline = time.monotonic() + SOULSEEK_SEARCH_MS / 1000 + 15
             while time.monotonic() < deadline:
@@ -689,27 +701,30 @@ def download(track_id, out_dir, ffmpeg, video, cookies):
 
     path = None
     youtube_error = None
+    soulseek_error = None
     if video:
         try:
             path = download_video(song, out_dir, ffmpeg, cookies)
         except Exception as error:
             youtube_error = error
+    slskd = Slskd.from_env() if path is None else None
+    if slskd is not None:
+        try:
+            path = download_soulseek(slskd, song, out_dir, ffmpeg)
+        except Exception as error:
+            soulseek_error = error
     if path is None:
         try:
             path = download_audio(spotdl, song, out_dir)
         except Exception as error:
             youtube_error = error
     if path is None:
-        slskd = Slskd.from_env()
         problem = youtube_problem(youtube_error, cookies)
-        if slskd is None:
+        if soulseek_error is None:
             raise RequestError(problem)
-        try:
-            path = download_soulseek(slskd, song, out_dir, ffmpeg)
-        except Exception as error:
-            raise RequestError(
-                f"YouTube: {problem[:140]}. Soulseek: {error_message(error)[:140]}"
-            )
+        raise RequestError(
+            f"Soulseek: {error_message(soulseek_error)[:140]}. YouTube: {problem[:140]}"
+        )
     return path.relative_to(out_dir).as_posix()
 
 
