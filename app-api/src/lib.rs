@@ -889,6 +889,34 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
             state.song_requests.clear_finished();
             Ok(Value::Null)
         }
+        "song_request_watches" => {
+            Ok(serde_json::to_value(state.song_requests.watched_playlists()).map_err(serde_err)?)
+        }
+        "song_request_watch" => {
+            #[derive(Deserialize)]
+            struct Args {
+                link: String,
+            }
+            let args: Args = deserialize(payload)?;
+            let watched = state
+                .song_requests
+                .watch_playlist(&args.link)
+                .map_err(song_request_err)?;
+            Ok(serde_json::to_value(watched).map_err(serde_err)?)
+        }
+        "song_request_unwatch" => {
+            let args: WatchedPlaylistArgs = deserialize(payload)?;
+            state.song_requests.unwatch_playlist(&args.id);
+            Ok(Value::Null)
+        }
+        "song_request_watch_check" => {
+            let args: WatchedPlaylistArgs = deserialize(payload)?;
+            state
+                .song_requests
+                .check_watched_playlist(&args.id)
+                .map_err(song_request_err)?;
+            Ok(Value::Null)
+        }
 
         // ── Analyzer ─────────────────────────────────────────────────────
         "enqueue" => {
@@ -1206,6 +1234,11 @@ fn song_request_err(error: SongRequestError) -> ApiError {
         }
         SongRequestError::Failed(message) => ApiError::internal(message),
     }
+}
+
+#[derive(Deserialize)]
+struct WatchedPlaylistArgs {
+    id: String,
 }
 
 async fn song_request_lookup_cmd(payload: Value, requester: Requester) -> CmdResult {

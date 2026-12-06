@@ -5,6 +5,7 @@
 mod index;
 mod pending;
 mod runtime;
+mod watch;
 
 use std::{
     collections::VecDeque,
@@ -14,6 +15,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tracing::warn;
+
+pub use watch::{WatchedPlaylist, WatchedPlaylistView};
 
 use crate::{
     config::{AppConfig, GuestListLimit, LibrarySource},
@@ -69,7 +72,7 @@ pub struct RequestTrack {
 
 impl RequestTrack {
     fn validated(self) -> Result<Self, SongRequestError> {
-        if !is_track_id(&self.id) {
+        if !is_spotify_id(&self.id) {
             return Err(SongRequestError::Invalid("Invalid track id".to_string()));
         }
         Ok(Self {
@@ -92,7 +95,8 @@ impl RequestTrack {
     }
 }
 
-fn is_track_id(id: &str) -> bool {
+/// Spotify track, album and playlist ids: 22 base-62 characters.
+fn is_spotify_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
@@ -115,6 +119,9 @@ pub enum LookupKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LookupResult {
     pub kind: LookupKind,
+    /// The Spotify id of the looked-up album, playlist, or artist.
+    #[serde(default)]
+    pub id: Option<String>,
     pub title: Option<String>,
     pub total: usize,
     pub tracks: Vec<RequestTrack>,
@@ -173,10 +180,12 @@ enum NextJob {
     },
 }
 
-/// Shared download queue. Clones refer to the same queue.
+/// Shared download queue and watched playlists. Clones refer to the same
+/// queue.
 #[derive(Clone, Default)]
 pub struct SongRequestQueue {
     state: Arc<Mutex<QueueState>>,
+    watcher: watch::PlaylistWatcher,
 }
 
 impl SongRequestQueue {
@@ -264,10 +273,29 @@ impl SongRequestQueue {
         })
     }
 
+    pub fn watched_playlists(&self) -> Vec<WatchedPlaylistView> {
+        self.watcher.list()
+    }
+
+    /// Watch a Spotify playlist link and check it right away.
+    pub fn watch_playlist(&self, link: &str) -> Result<WatchedPlaylistView, SongRequestError> {
+        self.watcher.watch(self, link)
+    }
+
+    pub fn unwatch_playlist(&self, id: &str) {
+        self.watcher.unwatch(id);
+    }
+
+    /// Check a watched playlist for new songs now.
+    pub fn check_watched_playlist(&self, id: &str) -> Result<(), SongRequestError> {
+        self.watcher.check_in_background(self, id)
+    }
+
     /// A queue holding the requests that were unfinished at the last shutdown,
-    /// with their downloads restarted.
+    /// with their downloads restarted, and the watched playlists scheduled.
     pub fn restore() -> Self {
-        let queue = Self::default();
+        let mut queue = Self::default();
+        queue.watcher = watch::PlaylistWatcher::start(queue.clone());
         let mut state = queue.lock();
         for request in pending::load() {
             if state
@@ -437,6 +465,7 @@ pub fn lookup(query: &str, requester: Requester) -> Result<LookupResult, SongReq
             "Guests can only add single songs".to_string(),
         ));
     }
+    result.id = result.id.filter(|id| is_list && is_spotify_id(id));
     let take = if is_list { list_limit } else { usize::MAX };
     result.tracks = result
         .tracks

@@ -73,6 +73,9 @@ SOULSEEK_MP3_BITRATE = 320
 SOULSEEK_MAX_BYTES = 250 * 1024 * 1024
 SOULSEEK_START_ATTEMPTS = 6
 COOKIE_REFRESH_SECONDS = 15 * 60
+VPN_ROTATIONS = 3
+VPN_IDLE_WAIT_SECONDS = 180
+VPN_CONNECT_SECONDS = 90
 COOKIE_ACCOUNT_NAMES = {"SID", "__Secure-1PSID", "__Secure-3PSID", "SAPISID", "LOGIN_INFO"}
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -378,7 +381,7 @@ def lookup(query, limit):
 
     if link is None:
         tracks = search_tracks(query)
-        return {"kind": "search", "title": None, "total": len(tracks), "tracks": tracks}
+        return {"kind": "search", "id": None, "title": None, "total": len(tracks), "tracks": tracks}
 
     kind, entity_id = link.groups()
     url = f"https://open.spotify.com/{kind}/{entity_id}"
@@ -386,7 +389,7 @@ def lookup(query, limit):
     if kind == "track":
         payload = song_payload(Song.from_dict(track_details(entity_id)))
         tracks = [payload] if payload else []
-        return {"kind": "track", "title": None, "total": len(tracks), "tracks": tracks}
+        return {"kind": "track", "id": None, "title": None, "total": len(tracks), "tracks": tracks}
 
     list_type = {"album": Album, "playlist": Playlist, "artist": Artist}[kind]
     song_list = list_type.from_url(url, fetch_songs=False)
@@ -400,6 +403,7 @@ def lookup(query, limit):
         tracks.append(payload)
     return {
         "kind": kind,
+        "id": entity_id,
         "title": getattr(song_list, "name", None),
         "total": len(tracks),
         "tracks": tracks[:limit],
@@ -444,17 +448,37 @@ def remove_empty_parents(folder, out_dir):
         folder = folder.parent
 
 
-def download_audio(spotdl, song, out_dir):
-    try:
-        song.download_url = spotdl.downloader.search(song)
-    except LookupError:
-        raise RequestError("No matching audio was found on YouTube Music") from None
+def probe_youtube(url, cookies):
+    """Ask YouTube for the video's details, raising yt-dlp's own error, so a
+    failed spotDL download can be told apart from a bot check."""
+    from yt_dlp import YoutubeDL
+
+    options = {"quiet": True, "no_warnings": True, "skip_download": True}
+    if cookies:
+        options["cookiefile"] = cookies
+    options.update(youtube_options())
+    with YoutubeDL(options) as ydl:
+        ydl.extract_info(url, download=False)
+
+
+def download_audio(spotdl, song, out_dir, cookies):
+    if not song.download_url:
+        try:
+            song.download_url = spotdl.downloader.search(song)
+        except LookupError:
+            raise RequestError("No matching audio was found on YouTube Music") from None
     emit({"event": "stage", "stage": "downloading"})
     spotdl.downloader.errors.clear()
     _, path = spotdl.download(song)
     if path is None or not Path(path).is_file():
         errors = spotdl.downloader.errors
-        raise RequestError(errors[-1] if errors else "The YouTube download failed")
+        message = errors[-1] if errors else "The YouTube download failed"
+        if "YT-DLP" in message:
+            try:
+                probe_youtube(song.download_url, cookies)
+            except Exception as error:
+                raise RequestError(message) from error
+        raise RequestError(message)
     source = Path(path)
     target = song_folder(out_dir, song) / f"{track_stem(song)}{source.suffix.lower()}"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -724,6 +748,24 @@ class Slskd:
             shutil.rmtree(folder, ignore_errors=True)
             raise
 
+    def wait_until_idle(self, timeout):
+        """Wait until no Soulseek download is transferring."""
+        deadline = time.monotonic() + timeout
+        while True:
+            users = self.call("GET", "/transfers/downloads") or []
+            busy = any(
+                "InProgress" in str(file.get("state", ""))
+                or "Initializing" in str(file.get("state", ""))
+                for user in users
+                for directory in user.get("directories") or []
+                for file in directory.get("files") or []
+            )
+            if not busy:
+                return True
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(5)
+
     def cancel(self, username, transfer_id):
         if not transfer_id:
             return
@@ -895,14 +937,97 @@ def download_soulseek(slskd, song, out_dir, ffmpeg):
     raise last_error or RequestError("no peer could send the song")
 
 
-def youtube_problem(error, cookies):
-    message = error_message(error)
+class Gluetun:
+    """The gluetun VPN container's control API, used to switch exits."""
+
+    def __init__(self, url, api_key):
+        import requests
+
+        self.base = url.rstrip("/") + "/v1"
+        self.session = requests.Session()
+        self.session.headers["X-API-Key"] = api_key
+
+    @staticmethod
+    def from_env():
+        url = env_url("NIGHTINGALE_GLUETUN_URL", "http|https")
+        api_key = os.environ.get("NIGHTINGALE_GLUETUN_API_KEY", "").strip()
+        return Gluetun(url, api_key) if url and api_key else None
+
+    def call(self, method, path, body=None):
+        response = self.session.request(method, self.base + path, json=body, timeout=15)
+        if response.status_code >= 400:
+            raise RequestError(f"The VPN answered {response.status_code}")
+        return response.json() if response.content else {}
+
+    def reconnect(self):
+        """Reconnect the VPN, which picks another server, and wait for it."""
+        self.call("PUT", "/vpn/status", {"status": "stopped"})
+        self.call("PUT", "/vpn/status", {"status": "running"})
+        deadline = time.monotonic() + VPN_CONNECT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(3)
+            try:
+                if self.call("GET", "/publicip/ip").get("public_ip"):
+                    return
+            except Exception:
+                pass
+        raise RequestError("The VPN did not reconnect")
+
+
+def error_causes(error):
     causes = []
     while error is not None and len(causes) < 5:
         causes.append(str(error))
         error = error.__cause__ or error.__context__
-    if not any(BOT_CHECK_RE.search(cause) for cause in causes):
+    return causes
+
+
+def is_bot_check(error):
+    return any(BOT_CHECK_RE.search(cause) for cause in error_causes(error))
+
+
+def switch_vpn_exit(slskd, tried_since):
+    """Move the VPN to another exit after YouTube blocked the current one.
+    Parallel downloads share one switch: whoever finds that the exit already
+    changed since its own attempt began simply tries again. The switch waits
+    for running Soulseek transfers, which a reconnect would cut off."""
+    import fcntl
+
+    gluetun = Gluetun.from_env()
+    if gluetun is None:
+        return False
+    runtime = Path(__file__).resolve().parent
+    with open(runtime / ".vpn-switch.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        stamp = runtime / ".vpn-switched"
+        if stamp.exists() and stamp.stat().st_mtime > tried_since:
+            return True
+        if slskd is not None and not slskd.wait_until_idle(VPN_IDLE_WAIT_SECONDS):
+            return False
+        gluetun.reconnect()
+        stamp.touch()
+        return True
+
+
+def with_fresh_exit(step, slskd):
+    """Run a YouTube step, switching VPN exits when YouTube blocks it."""
+    for attempt in range(VPN_ROTATIONS + 1):
+        started = time.time()
+        try:
+            return step()
+        except Exception as error:
+            if attempt == VPN_ROTATIONS or not is_bot_check(error):
+                raise
+            if not switch_vpn_exit(slskd, started):
+                raise
+
+
+def youtube_problem(error, cookies):
+    message = error_message(error)
+    if not is_bot_check(error):
         return message
+    if youtube_proxy():
+        return "YouTube blocked the download through the proxy; try again later"
     if cookies:
         return "YouTube rejected the download; the YouTube cookies have expired, replace them"
     return "YouTube blocked the download from this server; add YouTube cookies to allow it"
@@ -935,20 +1060,24 @@ def download(details, out_dir, ffmpeg, video, cookies):
     path = None
     youtube_error = None
     soulseek_error = None
+    slskd = Slskd.from_env()
     if video:
         try:
-            path = download_video(song, out_dir, ffmpeg, cookies)
+            path = with_fresh_exit(
+                lambda: download_video(song, out_dir, ffmpeg, cookies), slskd
+            )
         except Exception as error:
             youtube_error = error
-    slskd = Slskd.from_env() if path is None else None
-    if slskd is not None:
+    if path is None and slskd is not None:
         try:
             path = download_soulseek(slskd, song, out_dir, ffmpeg)
         except Exception as error:
             soulseek_error = error
     if path is None:
         try:
-            path = download_audio(spotdl, song, out_dir)
+            path = with_fresh_exit(
+                lambda: download_audio(spotdl, song, out_dir, cookies), slskd
+            )
         except Exception as error:
             youtube_error = error
     if path is None:

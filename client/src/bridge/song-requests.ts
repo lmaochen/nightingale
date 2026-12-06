@@ -14,6 +14,7 @@ export type RequestTrack = z.infer<typeof requestTrackSchema>;
 
 const lookupResultSchema = z.object({
   kind: z.enum(['search', 'track', 'album', 'playlist', 'artist']),
+  id: z.string().nullable(),
   title: z.string().nullable(),
   total: z.number(),
   tracks: z.array(requestTrackSchema),
@@ -71,6 +72,31 @@ export const loadSongRequestQueue = async (): Promise<SongRequestJob[]> =>
 
 export const clearFinishedSongRequests = async (): Promise<void> => {
   await invoke('song_request_clear_finished');
+};
+
+const watchedPlaylistSchema = z.object({
+  id: z.string(),
+  title: z.string().nullable(),
+  last_checked: z.number().nullable(),
+  last_added: z.number(),
+  last_error: z.string().nullable(),
+  checking: z.boolean(),
+});
+
+export type WatchedPlaylist = z.infer<typeof watchedPlaylistSchema>;
+
+export const loadWatchedPlaylists = async (): Promise<WatchedPlaylist[]> =>
+  z.array(watchedPlaylistSchema).parse(await invoke('song_request_watches'));
+
+export const watchPlaylist = async (link: string): Promise<WatchedPlaylist> =>
+  watchedPlaylistSchema.parse(await invoke('song_request_watch', { link }));
+
+export const unwatchPlaylist = async (id: string): Promise<void> => {
+  await invoke('song_request_unwatch', { id });
+};
+
+export const checkWatchedPlaylist = async (id: string): Promise<void> => {
+  await invoke('song_request_watch_check', { id });
 };
 
 export const isSongRequestActive = (status: SongRequestStatus): boolean =>

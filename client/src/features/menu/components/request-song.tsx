@@ -1,5 +1,6 @@
 import { useDialog } from '@/features/menu/hooks/use-dialog';
 import { SongRequestPanel } from '@/features/song-requests/components/song-request-panel';
+import { WatchedPlaylists } from '@/features/song-requests/components/watched-playlists';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import {
@@ -25,6 +26,7 @@ export const RequestSongDialog = () => {
         </DialogHeader>
 
         {open && <SongRequestPanel audience="host" />}
+        {open && <WatchedPlaylists />}
 
         <DialogFooter>
           <Button variant="outline" onClick={close}>

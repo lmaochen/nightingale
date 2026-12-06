@@ -171,6 +171,8 @@ The container runs as a non-root `nightingale` user. Mount your music read-only 
 | `NIGHTINGALE_SLSKD_DOWNLOADS` | empty | slskd's download folder as mounted in this container. It must be writable, because finished downloads are moved into the Requests folder. |
 | `NIGHTINGALE_YOUTUBE_PROXY` | empty | Proxy for song request traffic to YouTube (`http://`, `https://`, `socks5://` or `socks5h://`), for example gluetun's HTTP proxy, so downloads leave through a VPN instead of a blocked server IP. |
 | `NIGHTINGALE_YOUTUBE_POT_URL` | empty | Address of a [bgutil PO token provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) server, which answers YouTube's player checks and makes "not a bot" blocks less likely. |
+| `NIGHTINGALE_GLUETUN_URL` | empty | Control address of the [gluetun](https://github.com/qdm12/gluetun) container that `NIGHTINGALE_YOUTUBE_PROXY` goes through, e.g. `http://gluetun:8000`. When YouTube blocks the VPN's current server, Nightingale reconnects it to another one and tries again, up to three times, after any running Soulseek transfer finishes. |
+| `NIGHTINGALE_GLUETUN_API_KEY` | empty | API key for gluetun's control server (from its `HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE`). Keep it secret. |
 
 If YouTube blocks song request downloads ("Sign in to confirm you're not a bot"), put a Netscape-format YouTube cookies file at `/data/youtube-cookies.txt`, readable and writable by the container user. Nightingale refreshes the cookies every 15 minutes while song requests are in use, so the session stays signed in.
 

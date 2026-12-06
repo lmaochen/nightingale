@@ -9,6 +9,7 @@ import {
   type SongRequestJob,
   type SongRequestLookup,
 } from '@/bridge/song-requests';
+import { WatchPlaylistButton } from '@/features/song-requests/components/watch-playlist-button';
 import {
   useClearFinishedSongRequests,
   useEnqueueSongRequests,
@@ -40,10 +41,12 @@ const artistLine = (track: RequestTrack, unknownArtist: string): string => {
 
 const ListHeader = ({
   result,
+  audience,
   onAddAll,
   disabled,
 }: {
   result: SongRequestLookup;
+  audience: SongRequestAudience;
   onAddAll: () => void;
   disabled: boolean;
 }) => {
@@ -65,9 +68,14 @@ const ListHeader = ({
             : tp('songRequests.trackCount', result.total)}
         </p>
       </div>
-      <Button size="sm" onClick={onAddAll} disabled={disabled || shown === 0}>
-        {tp('songRequests.addAll', shown)}
-      </Button>
+      <div className="flex shrink-0 gap-2">
+        {audience === 'host' && result.kind === 'playlist' && result.id !== null && (
+          <WatchPlaylistButton playlistId={result.id} />
+        )}
+        <Button size="sm" onClick={onAddAll} disabled={disabled || shown === 0}>
+          {tp('songRequests.addAll', shown)}
+        </Button>
+      </div>
     </div>
   );
 };
@@ -190,7 +198,12 @@ export const SongRequestPanel = ({
 
       {result && (
         <div className="space-y-2">
-          <ListHeader result={result} disabled={busy} onAddAll={() => queueTracks(result.tracks)} />
+          <ListHeader
+            result={result}
+            audience={audience}
+            disabled={busy}
+            onAddAll={() => queueTracks(result.tracks)}
+          />
           <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
             {result.tracks.map((track) => {
               const job = jobByTrack.get(track.id);

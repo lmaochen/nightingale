@@ -76,7 +76,8 @@ pub use song::{Song, SongOrigin};
 pub use song_export::{export_song_nge, exports_dir};
 pub use song_requests::{
     EnqueueOutcome, LookupKind, LookupResult, RequestJob, RequestStatus, RequestTrack, Requester,
-    SongRequestError, SongRequestQueue, SongRequestSnapshot, lookup as lookup_song_request,
+    SongRequestError, SongRequestQueue, SongRequestSnapshot, WatchedPlaylist, WatchedPlaylistView,
+    lookup as lookup_song_request,
 };
 pub use source::{
     JellyfinAuth, JellyfinSource, MediaSource, NavidromeAuth, NavidromeSource, PlexAuth,
