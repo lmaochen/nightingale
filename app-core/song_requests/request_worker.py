@@ -30,7 +30,10 @@ import os
 import re
 import shutil
 import subprocess
+import shlex
 import sys
+import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -69,7 +72,15 @@ SOULSEEK_LENGTH_SLACK_SECONDS = 7
 SOULSEEK_MP3_BITRATE = 320
 SOULSEEK_MAX_BYTES = 250 * 1024 * 1024
 SOULSEEK_START_ATTEMPTS = 6
-BOT_CHECK_RE = re.compile(r"confirm you(?:'|’)?re not a bot|sign in to confirm", re.IGNORECASE)
+COOKIE_REFRESH_SECONDS = 15 * 60
+COOKIE_ACCOUNT_NAMES = {"SID", "__Secure-1PSID", "__Secure-3PSID", "SAPISID", "LOGIN_INFO"}
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+BOT_CHECK_RE = re.compile(
+    r"confirm you(?:'|’)?re (?:not a bot|human)|sign in to confirm", re.IGNORECASE
+)
 
 
 PROTOCOL_OUT = sys.stdout
@@ -83,6 +94,113 @@ class RequestError(Exception):
 def emit(payload):
     PROTOCOL_OUT.write(json.dumps(payload, ensure_ascii=False) + "\n")
     PROTOCOL_OUT.flush()
+
+
+def env_url(name, schemes):
+    value = os.environ.get(name, "").strip()
+    if value and not re.match(rf"^(?:{schemes})://[^\s/]+(?:/\S*)?$", value):
+        raise RequestError(f"{name} must be a {schemes.replace('|', '/')} URL")
+    return value or None
+
+
+def youtube_proxy():
+    return env_url("NIGHTINGALE_YOUTUBE_PROXY", "http|https|socks5|socks5h")
+
+
+def youtube_pot_url():
+    return env_url("NIGHTINGALE_YOUTUBE_POT_URL", "http|https")
+
+
+def youtube_options():
+    """yt-dlp options that send YouTube traffic through the configured proxy
+    and PO token provider."""
+    options = {}
+    proxy = youtube_proxy()
+    if proxy:
+        options["proxy"] = proxy
+    pot_url = youtube_pot_url()
+    if pot_url:
+        options["extractor_args"] = {"youtubepot-bgutilhttp": {"base_url": [pot_url]}}
+    return options
+
+
+def youtube_args():
+    """The same settings as yt-dlp command-line arguments, for spotDL."""
+    args = []
+    proxy = youtube_proxy()
+    if proxy:
+        args += ["--proxy", proxy]
+    pot_url = youtube_pot_url()
+    if pot_url:
+        args += ["--extractor-args", f"youtubepot-bgutilhttp:base_url={pot_url}"]
+    return shlex.join(args) or None
+
+
+def refresh_cookies(path):
+    """Keep a signed-in YouTube cookie jar alive the way a browser tab does:
+    ask Google to rotate the session cookies, load YouTube once, and save
+    every cookie that changed. Returns whether YouTube still sees the
+    session as signed in, or None when that could not be checked."""
+    import requests
+    from http.cookiejar import MozillaCookieJar
+
+    path = Path(path)
+    if not path.is_file():
+        return None
+    jar = MozillaCookieJar(str(path))
+    jar.load(ignore_discard=True, ignore_expires=True)
+    domains = {
+        cookie.domain.lstrip(".")
+        for cookie in jar
+        if cookie.name in COOKIE_ACCOUNT_NAMES
+    }
+    if not domains:
+        return None
+
+    session = requests.Session()
+    session.cookies = jar
+    session.headers.update(
+        {"User-Agent": BROWSER_USER_AGENT, "Accept-Language": "en-US,en;q=0.9"}
+    )
+    proxy = youtube_proxy()
+    if proxy:
+        session.proxies = {"http": proxy, "https": proxy}
+    for host, domain in (
+        ("accounts.google.com", "google.com"),
+        ("accounts.youtube.com", "youtube.com"),
+    ):
+        if any(d.endswith(domain) for d in domains):
+            try:
+                session.post(
+                    f"https://{host}/RotateCookies",
+                    data='[000,"-0000000000000000000"]',
+                    headers={"Content-Type": "application/json", "Origin": f"https://{host}"},
+                    timeout=20,
+                )
+            except requests.RequestException:
+                pass
+    page = session.get("https://www.youtube.com/", timeout=20).text
+
+    handle, staging = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    os.close(handle)
+    try:
+        os.chmod(staging, 0o600)
+        jar.save(staging, ignore_discard=True, ignore_expires=True)
+        os.replace(staging, path)
+    finally:
+        Path(staging).unlink(missing_ok=True)
+
+    signed_in = re.search(r'"LOGGED_IN"\s*:\s*(true|false)', page)
+    return None if signed_in is None else signed_in.group(1) == "true"
+
+
+def keep_cookies_fresh(path):
+    while True:
+        try:
+            refresh_cookies(path)
+        except Exception:
+            logging.getLogger(__name__).warning("YouTube cookie refresh failed")
+        time.sleep(COOKIE_REFRESH_SECONDS)
 
 
 def init_spotdl(ffmpeg, downloader_settings=None):
@@ -237,7 +355,7 @@ def track_details(track_id):
         "explicit": (track.get("contentRating") or {}).get("label") == "EXPLICIT",
         "publisher": str(album.get("label") or ""),
         "url": f"https://open.spotify.com/track/{track_id}",
-        "isrc": None,
+        "isrc": "",
         "cover_url": (
             max(covers, key=lambda c: (c.get("width") or 0) * (c.get("height") or 0))["url"]
             if covers
@@ -473,6 +591,7 @@ def download_video(song, out_dir, ffmpeg, cookies):
     }
     if cookies:
         options["cookiefile"] = cookies
+    options.update(youtube_options())
 
     emit({"event": "stage", "stage": "downloading"})
     try:
@@ -808,6 +927,7 @@ def download(details, out_dir, ffmpeg, video, cookies):
             "simple_tui": True,
             "log_level": "ERROR",
             "cookie_file": cookies,
+            "yt_dlp_args": youtube_args(),
         },
     )
     emit({"event": "stage", "stage": "matching"})
@@ -841,8 +961,10 @@ def download(details, out_dir, ffmpeg, video, cookies):
     return path.relative_to(out_dir).as_posix()
 
 
-def serve(ffmpeg):
+def serve(ffmpeg, cookies):
     init_spotdl(ffmpeg)
+    if cookies:
+        threading.Thread(target=keep_cookies_fresh, args=(cookies,), daemon=True).start()
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -869,6 +991,7 @@ def main():
 
     serve_cmd = commands.add_parser("serve")
     serve_cmd.add_argument("--ffmpeg", required=True)
+    serve_cmd.add_argument("--cookies")
 
     download_cmd = commands.add_parser("download")
     download_cmd.add_argument("--song", required=True)
@@ -880,7 +1003,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "serve":
-            serve(args.ffmpeg)
+            serve(args.ffmpeg, args.cookies)
         else:
             name = download(
                 args.song, args.out_dir, args.ffmpeg, args.video, args.cookies

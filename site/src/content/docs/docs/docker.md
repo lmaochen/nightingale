@@ -166,11 +166,13 @@ The container runs as a non-root `nightingale` user. Mount your music read-only 
 | `NIGHTINGALE_DATA_PATH` | `/data` | Data + config directory (mount this as a volume). Fixed, so the setup wizard skips the data-folder step. |
 | `NIGHTINGALE_LIBRARY_PATH` | `/songs` | Pin the library to a folder at this in-container path (mount your music here). Scanned on startup; the in-app source pickers are hidden while it's set. Set empty to use in-app / remote sources instead. |
 | `NIGHTINGALE_REMOTE_URL` | empty | Base URL phones should scan for [queue control](/docs/queue-from-phone/), e.g. `http://192.168.1.10:64448`. Overrides LAN address detection. Needed when you open the app through `localhost`, because a container cannot see the host address phones should use. |
-| `NIGHTINGALE_SLSKD_URL` | empty | URL of a [slskd](https://github.com/slskd/slskd) instance, e.g. `http://slskd:5030`. Song requests fall back to Soulseek when YouTube can't supply a song. Only MP3 320 and FLAC files are taken. |
+| `NIGHTINGALE_SLSKD_URL` | empty | URL of a [slskd](https://github.com/slskd/slskd) instance, e.g. `http://slskd:5030`. Song requests try Soulseek first and fall back to YouTube. Only MP3 320 and FLAC files are taken. |
 | `NIGHTINGALE_SLSKD_API_KEY` | empty | slskd API key (its `SLSKD_API_KEY`). Keep it secret. |
 | `NIGHTINGALE_SLSKD_DOWNLOADS` | empty | slskd's download folder as mounted in this container. It must be writable, because finished downloads are moved into the Requests folder. |
+| `NIGHTINGALE_YOUTUBE_PROXY` | empty | Proxy for song request traffic to YouTube (`http://`, `https://`, `socks5://` or `socks5h://`), for example gluetun's HTTP proxy, so downloads leave through a VPN instead of a blocked server IP. |
+| `NIGHTINGALE_YOUTUBE_POT_URL` | empty | Address of a [bgutil PO token provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) server, which answers YouTube's player checks and makes "not a bot" blocks less likely. |
 
-If YouTube blocks song request downloads ("Sign in to confirm you're not a bot"), put a Netscape-format YouTube cookies file at `/data/youtube-cookies.txt`, readable and writable by the container user.
+If YouTube blocks song request downloads ("Sign in to confirm you're not a bot"), put a Netscape-format YouTube cookies file at `/data/youtube-cookies.txt`, readable and writable by the container user. Nightingale refreshes the cookies every 15 minutes while song requests are in use, so the session stays signed in.
 
 Build-time:
 

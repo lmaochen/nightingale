@@ -17,7 +17,11 @@ use crate::{
 
 const WORKER_PY: &str = include_str!("../../song_requests/request_worker.py");
 const PYTHON_VERSION: &str = "3.12";
-const PACKAGES: &[&str] = &["spotdl==4.6.0", "deno==2.9.8"];
+const PACKAGES: &[&str] = &[
+    "spotdl==4.6.0",
+    "deno==2.9.8",
+    "bgutil-ytdlp-pot-provider==2.0.2",
+];
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(120);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MAX_LINE_BYTES: u64 = 8 * 1024 * 1024;
@@ -71,6 +75,10 @@ fn venv_python() -> PathBuf {
     } else {
         "python"
     })
+}
+
+fn youtube_cookies() -> PathBuf {
+    default_nightingale_dir().join(YOUTUBE_COOKIES_FILE)
 }
 
 fn worker_script() -> PathBuf {
@@ -286,6 +294,8 @@ impl LookupWorker {
             "serve".into(),
             "--ffmpeg".into(),
             ffmpeg_path().into_os_string(),
+            "--cookies".into(),
+            youtube_cookies().into_os_string(),
         ];
         let mut child = worker_command(&args, Stdio::piped())?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -400,7 +410,7 @@ pub(super) fn download(
     if video {
         args.push("--video".into());
     }
-    let cookies = default_nightingale_dir().join(YOUTUBE_COOKIES_FILE);
+    let cookies = youtube_cookies();
     if cookies.is_file() {
         args.push("--cookies".into());
         args.push(cookies.into_os_string());
