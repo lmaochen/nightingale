@@ -327,10 +327,16 @@ def remove_empty_parents(folder, out_dir):
 
 
 def download_audio(spotdl, song, out_dir):
+    try:
+        song.download_url = spotdl.downloader.search(song)
+    except LookupError:
+        raise RequestError("No matching audio was found on YouTube Music") from None
     emit({"event": "stage", "stage": "downloading"})
+    spotdl.downloader.errors.clear()
     _, path = spotdl.download(song)
     if path is None or not Path(path).is_file():
-        raise RequestError("No matching audio was found on YouTube Music")
+        errors = spotdl.downloader.errors
+        raise RequestError(errors[-1] if errors else "The YouTube download failed")
     source = Path(path)
     target = song_folder(out_dir, song) / f"{track_stem(song)}{source.suffix.lower()}"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -729,9 +735,19 @@ def download_soulseek(slskd, song, out_dir, ffmpeg):
     emit({"event": "stage", "stage": "matching"})
     artist = song.artists[0] if song.artists else ""
     title = TITLE_SUFFIX_RE.sub("", song.name).strip() or song.name
-    candidates = soulseek_candidates(slskd.search(f"{artist} {title}"), song)
+    candidates = []
+    search_error = None
+    for text in dict.fromkeys(filter(None, [f"{artist} {title}".strip(), title])):
+        try:
+            candidates = soulseek_candidates(slskd.search(text), song)
+            search_error = None
+        except RequestError as error:
+            search_error = error
+            continue
+        if candidates:
+            break
     if not candidates:
-        raise RequestError("no MP3 320 or FLAC match")
+        raise search_error or RequestError("no MP3 320 or FLAC match")
 
     emit({"event": "stage", "stage": "downloading"})
     folder = song_folder(out_dir, song)
@@ -739,7 +755,7 @@ def download_soulseek(slskd, song, out_dir, ffmpeg):
     last_error = None
     for username, remote, size, audio_format in candidates:
         try:
-            source, folder = slskd.fetch(username, remote, size)
+            source, transfer_folder = slskd.fetch(username, remote, size)
         except RequestError as error:
             last_error = error
             continue
@@ -755,14 +771,18 @@ def download_soulseek(slskd, song, out_dir, ffmpeg):
             continue
         finally:
             staging.unlink(missing_ok=True)
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(transfer_folder, ignore_errors=True)
         return target
     raise last_error or RequestError("no peer could send the song")
 
 
 def youtube_problem(error, cookies):
     message = error_message(error)
-    if not BOT_CHECK_RE.search(message):
+    causes = []
+    while error is not None and len(causes) < 5:
+        causes.append(str(error))
+        error = error.__cause__ or error.__context__
+    if not any(BOT_CHECK_RE.search(cause) for cause in causes):
         return message
     if cookies:
         return "YouTube rejected the download; the YouTube cookies have expired, replace them"
