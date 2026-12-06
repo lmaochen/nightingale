@@ -25,3 +25,12 @@ export const addScore = async (
 ): Promise<void> => {
   return await invoke<void>('add_score', { songHash, score, profile });
 };
+
+/** Saves a party singer's score under their own name. */
+export const addSingerScore = async (
+  songHash: string,
+  score: number,
+  singer: string,
+): Promise<void> => {
+  return await invoke<void>('add_singer_score', { songHash, score, singer });
+};

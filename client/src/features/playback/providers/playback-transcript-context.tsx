@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 
 import { usePlaybackTranscript } from '@/features/playback/hooks/use-playback-transcript';
 import { usePlaybackTransportActions } from '@/features/playback/providers/playback-transport-context';
+import { lyricGapSkipTarget } from '@/features/playback/utils/lyrics-gap';
 import { INTRO_SKIP_LEAD_SEC } from '@/features/playback/utils/transcript-segments';
 import type { Segment } from '@/types/Transcript';
 
@@ -38,6 +39,7 @@ export type PlaybackTranscriptState = {
 
 export type PlaybackTranscriptActions = {
   handleSkipIntro: () => void;
+  handleSkipGap: () => void;
   handleSkipOutro: () => void;
   clearSkipOutroPending: () => void;
 };
@@ -55,7 +57,7 @@ export function PlaybackTranscriptProvider({
   children,
 }: PlaybackTranscriptProviderProps) {
   const navigate = useNavigate();
-  const { seek, pauseAudio } = usePlaybackTransportActions();
+  const { seek, pauseAudio, getCurrentTime } = usePlaybackTransportActions();
   const { segments, transcriptSource, isReady, error } = usePlaybackTranscript(fileHash);
   const [skipOutroPending, setSkipOutroPending] = useState(false);
 
@@ -77,6 +79,13 @@ export function PlaybackTranscriptProvider({
     const target = Math.max(0, firstSegmentStart - INTRO_SKIP_LEAD_SEC);
     seek(target);
   }, [seek, firstSegmentStart, segments.length]);
+
+  const handleSkipGap = useCallback(() => {
+    const target = lyricGapSkipTarget(segments, getCurrentTime());
+    if (target !== null) {
+      seek(target);
+    }
+  }, [seek, getCurrentTime, segments]);
 
   const handleSkipOutro = useCallback(() => {
     // Pause the audio engine WITHOUT raising the user-facing `paused` flag,
@@ -114,10 +123,11 @@ export function PlaybackTranscriptProvider({
   const actionsValue = useMemo<PlaybackTranscriptActions>(
     () => ({
       handleSkipIntro,
+      handleSkipGap,
       handleSkipOutro,
       clearSkipOutroPending,
     }),
-    [handleSkipIntro, handleSkipOutro, clearSkipOutroPending],
+    [handleSkipIntro, handleSkipGap, handleSkipOutro, clearSkipOutroPending],
   );
 
   return (

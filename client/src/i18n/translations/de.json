@@ -386,6 +386,7 @@
   "playback.playbackHud.guide2": "Führung -",
   "playback.playbackHud.originalMixIsUsedSoDescription": "Es wird der Original-Mix verwendet, daher ist die Tonhöhenbewertung wahrscheinlich ungenau",
   "playback.playbackHud.playerScores": "Spielerpunkte",
+  "playback.playbackHud.skipGap": "Zum Liedtext springen",
   "playback.playbackHud.skipIntro": "Intro überspringen",
   "playback.playbackHud.skipOutro": "Outro überspringen",
   "playback.playbackHud.theme": "Design",
@@ -929,5 +930,11 @@
   "settings.extras.reactions": "Reaktionen vom Handy",
   "settings.extras.reactionsHint": "Gäste können Applaus und Emoji auf den Bildschirm schicken, während jemand singt",
   "settings.extras.off": "Aus",
-  "settings.extras.on": "An"
+  "settings.extras.on": "An",
+  "library.songActions.songDeleted": "„{{title}}“ gelöscht",
+  "library.songActions.deleteFailed": "Der Song konnte nicht gelöscht werden: {{error}}",
+  "library.songDetails.songActions.deleteSong": "Song löschen",
+  "library.songDetails.songActions.deleteSongDescription": "Diesen heruntergeladenen Song samt Datei endgültig entfernen.",
+  "library.songDetails.deleteSong.title": "„{{title}}“ löschen?",
+  "library.songDetails.deleteSong.description": "Die heruntergeladene Datei und alles dafür Erzeugte werden dauerhaft entfernt. Du kannst den Song danach erneut anfordern."
 }

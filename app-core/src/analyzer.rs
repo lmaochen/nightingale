@@ -791,6 +791,14 @@ pub fn shutdown_server() {
     }
 }
 
+/// Whether the song is waiting for or in analysis right now.
+pub(crate) fn is_analysis_busy(file_hash: &str) -> bool {
+    AnalysisQueue::load()
+        .entries
+        .get(file_hash)
+        .is_some_and(|status| matches!(status, QueuedStatus::Queued | QueuedStatus::Analyzing(_)))
+}
+
 fn delete_cache_one(file_hash: &str) -> bool {
     if is_usdx_song(file_hash) {
         return false;

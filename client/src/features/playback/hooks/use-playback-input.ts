@@ -103,7 +103,7 @@ export function usePlaybackInput(config: AppConfig | null, enabled = true) {
   const { cycleTheme, cycleFlavor } = usePlaybackThemeActions();
   const { firstSegmentStart, lastSegmentEnd, introSkipLeadSec, hasSegments } =
     usePlaybackTranscriptState();
-  const { handleSkipIntro, handleSkipOutro } = usePlaybackTranscriptActions();
+  const { handleSkipIntro, handleSkipGap, handleSkipOutro } = usePlaybackTranscriptActions();
   const { handleToggleMic, handleCycleMic, handleToggleMicMonitor } = usePlaybackMicActions();
   const { multiplayer } = usePlaybackMicState();
 
@@ -140,6 +140,8 @@ export function usePlaybackInput(config: AppConfig | null, enabled = true) {
             handleSkipIntro();
           } else if (t > lastSegmentEnd + 1) {
             handleSkipOutro();
+          } else {
+            handleSkipGap();
           }
         }
       },
@@ -155,6 +157,7 @@ export function usePlaybackInput(config: AppConfig | null, enabled = true) {
         lastSegmentEnd,
         introSkipLeadSec,
         handleSkipIntro,
+        handleSkipGap,
         handleSkipOutro,
       ],
     ),

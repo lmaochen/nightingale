@@ -386,6 +386,7 @@
   "playback.playbackHud.guide2": "Guide -",
   "playback.playbackHud.originalMixIsUsedSoDescription": "Le mixage original est utilisé, donc la évaluation de la justesse sera probablement inexacte",
   "playback.playbackHud.playerScores": "Scores des joueurs",
+  "playback.playbackHud.skipGap": "Passer aux paroles",
   "playback.playbackHud.skipIntro": "Passer l'introduction",
   "playback.playbackHud.skipOutro": "Passer la fin",
   "playback.playbackHud.theme": "Thème",
@@ -929,5 +930,11 @@
   "settings.extras.reactions": "Réactions depuis les téléphones",
   "settings.extras.reactionsHint": "Les invités peuvent envoyer des applaudissements et des emoji à l’écran pendant qu’une personne chante",
   "settings.extras.off": "Désactivé",
-  "settings.extras.on": "Activé"
+  "settings.extras.on": "Activé",
+  "library.songActions.songDeleted": "« {{title}} » supprimé",
+  "library.songActions.deleteFailed": "Impossible de supprimer le morceau : {{error}}",
+  "library.songDetails.songActions.deleteSong": "Supprimer le morceau",
+  "library.songDetails.songActions.deleteSongDescription": "Supprimer définitivement ce morceau téléchargé et son fichier.",
+  "library.songDetails.deleteSong.title": "Supprimer « {{title}} » ?",
+  "library.songDetails.deleteSong.description": "Le fichier téléchargé et tout ce qui a été généré pour lui sont supprimés définitivement. Vous pourrez redemander le morceau ensuite."
 }

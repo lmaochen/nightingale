@@ -52,7 +52,7 @@ import {
   usePlaybackTransportState,
 } from '@/features/playback/providers';
 import { usePlaybackStartupState } from '@/features/playback/providers/playback-startup-context';
-import { findCurrentSegment } from '@/features/playback/utils/lyrics-gap';
+import { findCurrentSegment, lyricGapSkipTarget } from '@/features/playback/utils/lyrics-gap';
 import { t } from '@/i18n';
 import type { AppConfig } from '@/types/AppConfig';
 import type { Song } from '@/types/Song';
@@ -159,8 +159,7 @@ function PlaybackLayout({
     song,
     queuePlayback,
     players ?? [],
-    booth,
-    resultBreakdown,
+    booth ? { singer, showResults: resultBreakdown } : null,
     resultBreakdown ? performance.breakdownFor : noBreakdown,
   );
 
@@ -178,6 +177,8 @@ function PlaybackLayout({
     sessionPlayback,
   };
   const actions = playbackActions(status);
+  const { skipToNext } = result;
+  const skipSong = useCallback(() => (skipToNext ?? handleExit)(), [skipToNext, handleExit]);
   const runCommand = useCallback(
     (command: PlaybackCommand) => {
       switch (command) {
@@ -188,19 +189,19 @@ function PlaybackLayout({
           handleContinue();
           return;
         case 'next':
-          result.onNext?.();
+          skipSong();
           return;
         case 'exit':
           handleExit();
       }
     },
-    [handleExit, handleContinue, handlePause, result],
+    [handleExit, handleContinue, handlePause, skipSong],
   );
 
   usePlaybackRemote(status, {
     pause: handlePause,
     resume: handleContinue,
-    next: () => result.onNext?.(),
+    next: skipSong,
     exit: handleExit,
   });
 
@@ -221,6 +222,7 @@ function PlaybackLayout({
       durationMs: Math.round(duration * 1000),
       skipIntro: position < transcript.firstSegmentStart - transcript.introSkipLeadSec,
       skipOutro: !result.open && position > transcript.lastSegmentEnd + 1,
+      skipGap: lyricGapSkipTarget(segments, position) !== null,
       previousLineMs: line > 0 ? Math.round(segments[line - 1].start * 1000) : null,
       nextLineMs:
         line >= 0 && line < segments.length - 1
@@ -262,6 +264,9 @@ function PlaybackLayout({
         return;
       case 'skip-outro':
         transcriptActions.handleSkipOutro();
+        return;
+      case 'skip-gap':
+        transcriptActions.handleSkipGap();
         return;
       case 'set-guide-volume': {
         const volume = Math.max(0, Math.min(1, control.volume));
@@ -360,7 +365,7 @@ function PlaybackLayout({
         onAutoContinueChange={(next) => persistConfig({ auto_continue_queue: next })}
         autoExit={result.autoExit}
         onBack={result.onBack}
-        onNext={result.onNext}
+        onNext={result.autoExit ? undefined : result.onNext}
       />
     </div>
   );

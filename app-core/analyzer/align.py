@@ -6,6 +6,7 @@ import math
 import re
 
 import cjk
+import repeats
 from audio import detect_vocal_region, silent_gaps
 from gpu import gpu_model
 from language import detect_language_multiwindow
@@ -176,6 +177,18 @@ def align_lyrics(
             align_result, clean_lines, line_spans, language, line_windows,
         )
 
+        def transcribe(path: str) -> list[dict]:
+            from transcribe import transcribe_vocals
+            return transcribe_vocals(
+                path, path, device, model_name=model_name, language_override=language,
+                whisper_model=whisper_model, pre_align_cleanup=pre_align_cleanup,
+            )["segments"]
+
+        _trim_words_to_vocals(segments, audio)
+        segments = _fill_unlisted_repeats(
+            segments, clean_lines, line_spans, audio, language, align, transcribe,
+        )
+
     _trim_words_to_vocals(segments, audio)
 
     progress(90, f"Alignment complete: {len(segments)} segments, lang={language}")
@@ -184,6 +197,52 @@ def align_lyrics(
         print(f"[nightingale:LOG] Last segment: '{segments[-1]['text'][:100]}'", flush=True)
 
     return {"language": language, "segments": segments, "source": "lyrics"}
+
+REPEAT_PAD_SECONDS = 1.0
+
+
+def _fill_unlisted_repeats(
+    segments: list[dict],
+    clean_lines: list[str],
+    line_spans: list[list[tuple[int, int, str]]],
+    audio,
+    language: str,
+    align,
+    transcribe,
+) -> list[dict]:
+    """Place authored lines again where they are sung but the lyrics skip them."""
+    gaps = repeats.sung_gaps(segments, audio)
+    if not gaps:
+        return segments
+
+    progress(86, "Checking sung parts without lyrics...")
+    added: list[dict] = []
+    for gap_start, gap_end in gaps:
+        heard = repeats.hear_span(audio, gap_start, gap_end, transcribe)
+        for match in repeats.matched_repeats(heard, clean_lines):
+            first, last = match["first"], match["last"]
+            start = max(gap_start, match["start"] - REPEAT_PAD_SECONDS)
+            end = min(gap_end, match["end"] + REPEAT_PAD_SECONDS)
+            block = clean_lines[first:last + 1]
+            result = align([{"text": " ".join(block), "start": start, "end": end}])
+            placed = _map_words_to_lines(result, block, line_spans[first:last + 1], language)
+            placed = [
+                seg for seg in placed
+                if seg.get("start") is not None and start <= seg["start"] <= end
+            ]
+            if not placed:
+                continue
+            repeats.release_overlap(segments, placed[0]["start"])
+            added.extend(placed)
+            print(
+                f"[nightingale:LOG] Lines {first + 1}-{last + 1} are sung again at "
+                f"{start:.1f}s-{end:.1f}s",
+                flush=True,
+            )
+    if not added:
+        return segments
+    return sorted(segments + added, key=lambda seg: seg["start"])
+
 
 # LRC line timestamps are often a little early or late, so each line is aligned
 # against its window widened by this much on both sides.

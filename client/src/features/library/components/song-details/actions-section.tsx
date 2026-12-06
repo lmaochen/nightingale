@@ -12,6 +12,7 @@ import type { Song } from '@/types/Song';
 
 import type { SongStatusInfo } from '../song/song-status';
 import { ActionItem } from './action-item';
+import { DeleteSongAction } from './delete-song-action';
 import { buildActionGroups } from './song-actions';
 
 type ActionsSectionProps = {
@@ -19,6 +20,7 @@ type ActionsSectionProps = {
   status: SongStatusInfo;
   analysisBusy: boolean;
   supportsAnalysisActions: boolean;
+  onDeleted: () => void;
 };
 
 const run =
@@ -39,6 +41,7 @@ export const ActionsSection = ({
   status,
   analysisBusy,
   supportsAnalysisActions,
+  onDeleted,
 }: ActionsSectionProps) => {
   const { setMode } = useDialog();
   const analysis = useAnalysis();
@@ -107,6 +110,7 @@ export const ActionsSection = ({
             ))}
           </Fragment>
         ))}
+        <DeleteSongAction song={song} onDeleted={onDeleted} />
       </div>
     </section>
   );

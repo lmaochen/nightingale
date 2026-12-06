@@ -68,8 +68,9 @@ function RemoteSkipButtons({
 }) {
   const skipIntro = progress?.skipIntro === true;
   const skipOutro = progress?.skipOutro === true;
+  const skipGap = progress?.skipGap === true;
 
-  if (!skipIntro && !skipOutro) {
+  if (!skipIntro && !skipOutro && !skipGap) {
     return null;
   }
 
@@ -83,6 +84,16 @@ function RemoteSkipButtons({
           onClick={() => onControl({ type: 'skip-intro' })}
         >
           {t('playback.playbackHud.skipIntro')}
+        </Button>
+      ) : null}
+      {skipGap ? (
+        <Button
+          variant="outline"
+          disabled={disabled}
+          className="h-11 flex-1"
+          onClick={() => onControl({ type: 'skip-gap' })}
+        >
+          {t('playback.playbackHud.skipGap')}
         </Button>
       ) : null}
       {skipOutro ? (

@@ -14,6 +14,7 @@ const playbackProgressSchema = z.object({
   durationMs: z.number(),
   skipIntro: z.boolean(),
   skipOutro: z.boolean(),
+  skipGap: z.boolean().default(false),
   previousLineMs: z.number().nullable(),
   nextLineMs: z.number().nullable(),
 });
@@ -47,6 +48,7 @@ const playbackControlSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('seek'), positionMs: z.number() }),
   z.object({ type: z.literal('skip-intro') }),
   z.object({ type: z.literal('skip-outro') }),
+  z.object({ type: z.literal('skip-gap') }),
   z.object({ type: z.literal('set-guide-volume'), volume: z.number() }),
   z.object({ type: z.literal('toggle-mic') }),
   z.object({ type: z.literal('select-mic'), deviceId: z.string() }),

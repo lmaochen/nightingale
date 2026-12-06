@@ -200,6 +200,13 @@ pub(crate) fn delete_songs_not_in_paths(paths: &[String]) -> Result<(), Nighting
     })
 }
 
+pub(crate) fn delete_song_by_hash(file_hash: &str) -> Result<(), NightingaleError> {
+    with_conn_mut(|conn| {
+        diesel::delete(songs::table.filter(songs::file_hash.eq(file_hash))).execute(conn)?;
+        Ok(())
+    })
+}
+
 pub(crate) fn load_song_by_hash(file_hash: &str) -> Result<Option<Song>, NightingaleError> {
     with_conn(|conn| {
         let payload = songs::table

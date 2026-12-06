@@ -32,6 +32,7 @@ const IDLE_PROGRESS: PlaybackProgress = {
   durationMs: 0,
   skipIntro: false,
   skipOutro: false,
+  skipGap: false,
   previousLineMs: null,
   nextLineMs: null,
 };

@@ -22,7 +22,11 @@ import {
   usePlaybackTransportActions,
   usePlaybackTransportState,
 } from '@/features/playback/providers';
-import { computeLyricGapCaption, findCurrentSegment } from '@/features/playback/utils/lyrics-gap';
+import {
+  computeLyricGapCaption,
+  findCurrentSegment,
+  lyricGapSkipTarget,
+} from '@/features/playback/utils/lyrics-gap';
 import { playerDisplayName } from '@/features/playback/utils/player-display-name';
 import { t, useTranslation } from '@/i18n';
 import { Checkbox } from '@/shared/components/ui/checkbox';
@@ -562,7 +566,7 @@ function PlaybackHudImpl({
   const { theme, themes, videoFlavor } = usePlaybackThemeState();
   const { firstSegmentStart, lastSegmentEnd, introSkipLeadSec, segments, transcriptSource } =
     usePlaybackTranscriptState();
-  const { handleSkipIntro, handleSkipOutro } = usePlaybackTranscriptActions();
+  const { handleSkipIntro, handleSkipGap, handleSkipOutro } = usePlaybackTranscriptActions();
   const {
     devices,
     selectedMicId,
@@ -576,6 +580,7 @@ function PlaybackHudImpl({
 
   const skipIntroRef = useRef<HTMLButtonElement>(null);
   const skipOutroRef = useRef<HTMLButtonElement>(null);
+  const skipGapRef = useRef<HTMLButtonElement>(null);
   const gapCaptionRef = useRef<HTMLOutputElement>(null);
   const gapHintRef = useRef(0);
 
@@ -616,6 +621,10 @@ function PlaybackHudImpl({
       if (skipOutroRef.current) {
         skipOutroRef.current.style.display = time > lastSegmentEnd + 1 ? '' : 'none';
       }
+      if (skipGapRef.current) {
+        skipGapRef.current.style.display =
+          lyricGapSkipTarget(segments, time) === null ? 'none' : '';
+      }
       updateGapCaption(time);
     });
   }, [subscribe, getCurrentTime, firstSegmentStart, introSkipLeadSec, lastSegmentEnd, segments]);
@@ -654,6 +663,11 @@ function PlaybackHudImpl({
               ref={skipIntroRef}
               label={t('playback.playbackHud.skipIntro')}
               onClick={handleSkipIntro}
+            />
+            <SkipButton
+              ref={skipGapRef}
+              label={t('playback.playbackHud.skipGap')}
+              onClick={handleSkipGap}
             />
             <SkipButton
               ref={skipOutroRef}

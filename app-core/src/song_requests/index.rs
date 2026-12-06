@@ -70,13 +70,28 @@ pub(super) fn record(dir: &Path, track_id: &str, relative: &str) {
     if !is_relative_inside(relative) {
         return;
     }
+    update(dir, |index| {
+        index
+            .tracks
+            .insert(track_id.to_string(), relative.to_string());
+    });
+}
+
+/// Drop every track that points at `relative`, so it can be requested again.
+pub(super) fn forget(dir: &Path, relative: &Path) {
+    update(dir, |index| {
+        index
+            .tracks
+            .retain(|_, recorded| Path::new(recorded) != relative);
+    });
+}
+
+fn update(dir: &Path, change: impl FnOnce(&mut RequestIndex)) {
     let _guard = INDEX_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(mut index) = load(dir) else {
         return;
     };
-    index
-        .tracks
-        .insert(track_id.to_string(), relative.to_string());
+    change(&mut index);
 
     let result = serde_json::to_vec_pretty(&index)
         .map_err(std::io::Error::other)

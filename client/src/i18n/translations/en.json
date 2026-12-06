@@ -386,6 +386,7 @@
   "playback.playbackHud.guide2": "Guide -",
   "playback.playbackHud.originalMixIsUsedSoDescription": "Original mix is used, so pitch scoring will likely be inaccurate",
   "playback.playbackHud.playerScores": "Player scores",
+  "playback.playbackHud.skipGap": "Skip to lyrics",
   "playback.playbackHud.skipIntro": "Skip Intro",
   "playback.playbackHud.skipOutro": "Skip Outro",
   "playback.playbackHud.theme": "Theme",
@@ -929,5 +930,11 @@
   "settings.extras.fairRotation": "Take turns",
   "settings.extras.fairRotationHint": "Play one song per guest in turn, so nobody sings several songs in a row",
   "settings.extras.reactions": "Reactions from phones",
-  "settings.extras.reactionsHint": "Let guests send applause and emoji to the screen while someone sings"
+  "settings.extras.reactionsHint": "Let guests send applause and emoji to the screen while someone sings",
+  "library.songActions.songDeleted": "Deleted “{{title}}”",
+  "library.songActions.deleteFailed": "Could not delete the song: {{error}}",
+  "library.songDetails.songActions.deleteSong": "Delete song",
+  "library.songDetails.songActions.deleteSongDescription": "Remove this downloaded song and its file for good.",
+  "library.songDetails.deleteSong.title": "Delete “{{title}}”?",
+  "library.songDetails.deleteSong.description": "The downloaded file and everything generated for it are removed permanently. You can request the song again afterwards."
 }

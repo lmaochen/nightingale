@@ -3,6 +3,8 @@ use ts_rs::TS;
 
 use crate::cache::profiles_path;
 
+const MAX_SINGER_NAME_CHARS: usize = 32;
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ScoreRecord {
@@ -84,6 +86,23 @@ impl ProfileStore {
             }
             _ => return,
         };
+        self.record_score(song_hash, score, profile);
+    }
+
+    /// Records a party singer's score under their own name, adding the profile
+    /// when it is new. The active profile stays whoever the host picked.
+    pub fn add_singer_score(&mut self, song_hash: &str, score: u32, singer: &str) {
+        let name: String = singer.trim().chars().take(MAX_SINGER_NAME_CHARS).collect();
+        if name.is_empty() {
+            return;
+        }
+        if !self.profiles.contains(&name) {
+            self.profiles.push(name.clone());
+        }
+        self.record_score(song_hash, score, name);
+    }
+
+    fn record_score(&mut self, song_hash: &str, score: u32, profile: String) {
         let played_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())

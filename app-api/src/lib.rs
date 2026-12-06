@@ -166,6 +166,9 @@ pub struct PlaybackProgress {
     pub duration_ms: u64,
     pub skip_intro: bool,
     pub skip_outro: bool,
+    /// A long stretch without lyrics is playing and can be skipped.
+    #[serde(default)]
+    pub skip_gap: bool,
     /// Absolute targets so remotes never guess a lyric boundary themselves.
     pub previous_line_ms: Option<u64>,
     pub next_line_ms: Option<u64>,
@@ -212,6 +215,7 @@ pub enum PlaybackControl {
     Seek { position_ms: u64 },
     SkipIntro,
     SkipOutro,
+    SkipGap,
     SetGuideVolume { volume: f32 },
     ToggleMic,
     SelectMic { device_id: String },
@@ -242,6 +246,7 @@ fn sanitize_control(
         }),
         PlaybackControl::SkipIntro => Some(PlaybackControl::SkipIntro),
         PlaybackControl::SkipOutro => Some(PlaybackControl::SkipOutro),
+        PlaybackControl::SkipGap => Some(PlaybackControl::SkipGap),
         PlaybackControl::SetGuideVolume { volume } => (options.guide_available
             && volume.is_finite())
         .then(|| PlaybackControl::SetGuideVolume {
@@ -421,6 +426,19 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
             let args: Args = deserialize(payload)?;
             let mut store = ProfileStore::load();
             store.add_score(&args.song_hash, args.score, args.profile.as_deref());
+            Ok(Value::Null)
+        }
+        "add_singer_score" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args {
+                song_hash: String,
+                score: u32,
+                singer: String,
+            }
+            let args: Args = deserialize(payload)?;
+            let mut store = ProfileStore::load();
+            store.add_singer_score(&args.song_hash, args.score, &args.singer);
             Ok(Value::Null)
         }
 
@@ -920,6 +938,16 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
         "song_request_queue" => {
             Ok(serde_json::to_value(state.song_requests.snapshot()).map_err(serde_err)?)
         }
+        "song_request_delete_song" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args {
+                file_hash: String,
+            }
+            let args: Args = deserialize(payload)?;
+            app_core::delete_requested_song(&args.file_hash).map_err(song_request_err)?;
+            Ok(Value::Null)
+        }
         "song_request_clear_finished" => {
             state.song_requests.clear_finished();
             Ok(Value::Null)
@@ -1189,6 +1217,7 @@ fn guest_may_request(control: &PlaybackControl) -> bool {
         control,
         PlaybackControl::SkipIntro
             | PlaybackControl::SkipOutro
+            | PlaybackControl::SkipGap
             | PlaybackControl::SetGuideVolume { .. }
             | PlaybackControl::SelectTheme { .. }
             | PlaybackControl::SelectFlavor { .. }

@@ -20,9 +20,11 @@ use tracing::warn;
 pub use watch::{WatchedPlaylist, WatchedPlaylistView};
 
 use crate::{
+    analyzer,
+    cache::CacheDir,
     config::{AppConfig, GuestListLimit, LibrarySource},
     eta::{RecentDurations, RunningJob, finish_times},
-    scanner,
+    library_db, scanner,
 };
 
 const MAX_QUERY_CHARS: usize = 500;
@@ -471,6 +473,51 @@ fn trim_history(jobs: &mut VecDeque<RequestJob>) {
         jobs.remove(index);
         finished -= 1;
     }
+}
+
+/// Delete a downloaded song for good: its file in the Requests folder, its
+/// generated analysis and its library entry. Songs elsewhere in the library
+/// are never touched.
+pub fn delete_download(file_hash: &str) -> Result<(), SongRequestError> {
+    let failed = |message: &str| SongRequestError::Failed(message.to_string());
+    let dir = requests_dir(&AppConfig::load())?;
+    let song = library_db::load_song_by_hash(file_hash)
+        .ok()
+        .flatten()
+        .ok_or_else(|| SongRequestError::Invalid("Song not found".to_string()))?;
+    let root = dir
+        .canonicalize()
+        .map_err(|_| failed("The Requests folder is missing"))?;
+    let file = song
+        .path
+        .canonicalize()
+        .map_err(|_| failed("The song file is missing"))?;
+    let relative = file.strip_prefix(&root).map_err(|_| {
+        SongRequestError::Invalid("Only songs in the Requests folder can be deleted".to_string())
+    })?;
+    if !file.is_file() {
+        return Err(failed("The song file is missing"));
+    }
+    if analyzer::is_analysis_busy(file_hash) {
+        return Err(SongRequestError::Invalid(
+            "Cancel the song's analysis before deleting it".to_string(),
+        ));
+    }
+
+    std::fs::remove_file(&file).map_err(|_| failed("Could not delete the song file"))?;
+    index::forget(&dir, relative);
+    let mut folder = file.parent();
+    while let Some(parent) = folder.filter(|parent| *parent != root && parent.starts_with(&root)) {
+        if std::fs::remove_dir(parent).is_err() {
+            break;
+        }
+        folder = parent.parent();
+    }
+
+    CacheDir::new().delete_song_cache(file_hash);
+    let _ = library_db::analysis_queue_delete(file_hash);
+    library_db::delete_song_by_hash(file_hash)
+        .map_err(|_| failed("Could not remove the song from the library"))
 }
 
 fn requests_dir(config: &AppConfig) -> Result<PathBuf, SongRequestError> {

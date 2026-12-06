@@ -176,7 +176,7 @@ export const SongRequestPanel = ({
   const busy = disabled || enqueue.isLoading;
 
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       <form onSubmit={handleSearch} className="flex flex-col gap-2 sm:flex-row">
         <Input
           value={query}

@@ -86,6 +86,8 @@ BOT_CHECK_RE = re.compile(
 )
 
 
+UNAVAILABLE_RE = re.compile(r"video unavailable|not available", re.IGNORECASE)
+
 PROTOCOL_OUT = sys.stdout
 SPOTIFY_CLIENT = None
 
@@ -112,6 +114,30 @@ def youtube_proxy():
 
 def youtube_pot_url():
     return env_url("NIGHTINGALE_YOUTUBE_POT_URL", "http|https")
+
+
+def route_through_proxy():
+    """Send everything this worker fetches through the configured proxy, so
+    no lookup or download leaves from the server's own address. Only the
+    local services the worker talks to directly are exempt."""
+    from urllib.parse import urlsplit
+
+    proxy = youtube_proxy()
+    if not proxy:
+        return
+    local = {"localhost", "127.0.0.1", "::1"}
+    for name in (
+        "NIGHTINGALE_SLSKD_URL",
+        "NIGHTINGALE_GLUETUN_URL",
+        "NIGHTINGALE_YOUTUBE_POT_URL",
+    ):
+        host = urlsplit(os.environ.get(name, "").strip()).hostname
+        if host:
+            local.add(host)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        os.environ[name] = proxy
+        os.environ[name.lower()] = proxy
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = ",".join(sorted(local))
 
 
 def youtube_options():
@@ -461,24 +487,62 @@ def probe_youtube(url, cookies):
         ydl.extract_info(url, download=False)
 
 
+def fetch_audio(spotdl, song, cookies):
+    spotdl.downloader.errors.clear()
+    _, path = spotdl.download(song)
+    if path is not None and Path(path).is_file():
+        return path
+    errors = spotdl.downloader.errors
+    message = errors[-1] if errors else "The YouTube download failed"
+    if "YT-DLP" in message:
+        try:
+            probe_youtube(song.download_url, cookies)
+        except Exception as error:
+            raise RequestError(message) from error
+    raise RequestError(message)
+
+
+def is_unavailable(error):
+    return any(UNAVAILABLE_RE.search(cause) for cause in error_causes(error))
+
+
+def other_youtube_match(spotdl, song):
+    """A match from regular YouTube, for when the YouTube Music upload cannot
+    be played from where the download leaves (region or licence blocks)."""
+    from spotdl.providers.audio import YouTube
+
+    settings = spotdl.downloader.settings
+    provider = YouTube(
+        output_format=settings["format"],
+        cookie_file=settings["cookie_file"],
+        search_query=settings["search_query"],
+        filter_results=settings["filter_results"],
+        yt_dlp_args=settings["yt_dlp_args"],
+    )
+    try:
+        url = provider.search(song, settings["only_verified_results"])
+    except Exception:
+        return None
+    return url if url and url != song.download_url else None
+
+
 def download_audio(spotdl, song, out_dir, cookies):
     if not song.download_url:
         try:
             song.download_url = spotdl.downloader.search(song)
         except LookupError:
-            raise RequestError("No matching audio was found on YouTube Music") from None
+            song.download_url = other_youtube_match(spotdl, song)
+        if not song.download_url:
+            raise RequestError("No matching audio was found on YouTube")
     emit({"event": "stage", "stage": "downloading"})
-    spotdl.downloader.errors.clear()
-    _, path = spotdl.download(song)
-    if path is None or not Path(path).is_file():
-        errors = spotdl.downloader.errors
-        message = errors[-1] if errors else "The YouTube download failed"
-        if "YT-DLP" in message:
-            try:
-                probe_youtube(song.download_url, cookies)
-            except Exception as error:
-                raise RequestError(message) from error
-        raise RequestError(message)
+    try:
+        path = fetch_audio(spotdl, song, cookies)
+    except RequestError as error:
+        other = other_youtube_match(spotdl, song) if is_unavailable(error) else None
+        if other is None:
+            raise
+        song.download_url = other
+        path = fetch_audio(spotdl, song, cookies)
     source = Path(path)
     target = song_folder(out_dir, song) / f"{track_stem(song)}{source.suffix.lower()}"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1158,6 +1222,7 @@ def main():
 
     args = parser.parse_args()
     try:
+        route_through_proxy()
         if args.command == "serve":
             serve(args.ffmpeg, args.cookies)
         else:

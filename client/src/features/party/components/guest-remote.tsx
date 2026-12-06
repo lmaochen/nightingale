@@ -23,6 +23,7 @@ function RemoteUnavailable({ message }: { message: string }) {
 const isPartyControl = (control: PlaybackControl): control is PartyControl =>
   control.type === 'skip-intro' ||
   control.type === 'skip-outro' ||
+  control.type === 'skip-gap' ||
   control.type === 'set-guide-volume' ||
   control.type === 'select-theme' ||
   control.type === 'select-flavor';
@@ -35,7 +36,7 @@ type SkipButtonsProps = {
 
 /** The host only offers these while they apply. */
 function SkipButtons({ progress, busy, onControl }: SkipButtonsProps) {
-  if (!progress.skipIntro && !progress.skipOutro) {
+  if (!progress.skipIntro && !progress.skipOutro && !progress.skipGap) {
     return null;
   }
 
@@ -49,6 +50,16 @@ function SkipButtons({ progress, busy, onControl }: SkipButtonsProps) {
           onClick={() => onControl({ type: 'skip-intro' })}
         >
           {t('playback.playbackHud.skipIntro')}
+        </Button>
+      ) : null}
+      {progress.skipGap ? (
+        <Button
+          variant="outline"
+          className="h-12 flex-1"
+          disabled={busy}
+          onClick={() => onControl({ type: 'skip-gap' })}
+        >
+          {t('playback.playbackHud.skipGap')}
         </Button>
       ) : null}
       {progress.skipOutro ? (

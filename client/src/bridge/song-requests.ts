@@ -75,6 +75,11 @@ export const clearFinishedSongRequests = async (): Promise<void> => {
   await invoke('song_request_clear_finished');
 };
 
+/** Permanently deletes a song Nightingale downloaded into the Requests folder. */
+export const deleteRequestedSong = async (fileHash: string): Promise<void> => {
+  await invoke('song_request_delete_song', { fileHash });
+};
+
 const watchedPlaylistSchema = z.object({
   id: z.string(),
   title: z.string().nullable(),

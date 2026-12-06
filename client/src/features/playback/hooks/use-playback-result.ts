@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 
 import successSoundUrl from '@/assets/sounds/success.mp3';
 import type { PlaybackPlayer } from '@/bridge/playback-session';
-import { addScore } from '@/bridge/profile';
+import { addScore, addSingerScore } from '@/bridge/profile';
 import {
   usePlaybackQueueQuery,
   useStartNextPlaybackQueueSong,
@@ -73,6 +73,36 @@ function finishReady(
   return (isFinished || skipOutroPending) && !profilesLoading && !alreadyHandled;
 }
 
+/** How a song started by the party booth ends. */
+export type BoothResult = {
+  /** The guest whose turn it was, when the song came from a guest. */
+  singer: string | undefined;
+  showResults: boolean;
+};
+
+/**
+ * The booth announces the next singer itself, so a song it started hands the
+ * screen back: straight away, or after a short look at the results.
+ */
+function finishPlan(
+  boothShowsResults: boolean | undefined,
+  alwaysShown: boolean,
+  scored: boolean,
+): { save: boolean; show: boolean } {
+  if (boothShowsResults === undefined) {
+    const show = alwaysShown || scored;
+    return { save: show, show };
+  }
+  return { save: scored, show: boothShowsResults && scored };
+}
+
+function saveScore(fileHash: string, result: PlaybackPlayerResult, singer: string | undefined) {
+  if (singer !== undefined) {
+    return [addSingerScore(fileHash, result.score, singer)];
+  }
+  return result.profile === null ? [] : [addScore(fileHash, result.score, result.profile)];
+}
+
 export type PlaybackResult = {
   open: boolean;
   results: PlaybackPlayerResult[];
@@ -80,6 +110,8 @@ export type PlaybackResult = {
   nextPending: boolean;
   onBack: () => void;
   onNext?: (players?: readonly PlaybackPlayer[]) => void;
+  /** Starts the next waiting song, whether or not this one came from the queue. */
+  skipToNext?: () => void;
   /** The results hand the screen back on their own instead of waiting for input. */
   autoExit: boolean;
 };
@@ -88,15 +120,18 @@ export function usePlaybackResult(
   song: Song,
   queuePlayback: boolean,
   players: readonly PlaybackPlayer[],
-  booth: boolean,
-  boothResult: boolean,
+  booth: BoothResult | null,
   breakdownFor: BreakdownFor,
 ): PlaybackResult {
   const fileHash = song.file_hash;
   const queryClient = useQueryClient();
   const { data: profileData, isLoading: profilesLoading } = useProfiles();
   const { data: entries = [] } = usePlaybackQueueQuery();
-  const { isPreparing, playNext } = useStartNextPlaybackQueueSong(entries, { booth });
+  const { isPreparing, playNext } = useStartNextPlaybackQueueSong(entries, {
+    booth: booth !== null,
+  });
+  const boothSinger = booth?.singer;
+  const boothShowsResults = booth?.showResults;
 
   const { isFinished, masterVolume } = usePlaybackTransportState();
   const { handleExit } = usePlaybackTransportActions();
@@ -120,10 +155,12 @@ export function usePlaybackResult(
     finishHandledRef.current = true;
     clearSkipOutroPending();
 
+    const singer = multiplayer ? undefined : boothSinger;
+
     const finalResults = buildFinalResults({
       multiplayer,
       players: micPlayersRef.current,
-      activeProfile: profileData?.active ?? null,
+      activeProfile: singer ?? profileData?.active ?? null,
       soloScore: scoreRef.current,
       breakdownFor: breakdownForRef.current,
     });
@@ -133,32 +170,17 @@ export function usePlaybackResult(
       setShowResult(true);
     };
 
-    // The booth announces the next singer itself, so a song it started hands
-    // the screen back: straight away, or after a short look at the results.
-    if (booth) {
-      if (boothResult && scored) {
-        showResults();
-      } else {
-        handleExit();
-      }
-      return;
-    }
+    const plan = finishPlan(boothShowsResults, multiplayer || queuePlayback, scored);
 
-    const shouldShowResult = multiplayer || queuePlayback || scored;
-
-    if (!shouldShowResult) {
+    if (!plan.save) {
       handleExit();
       return;
     }
 
     void (async () => {
       try {
-        await Promise.all(
-          finalResults.flatMap((result) =>
-            result.profile === null ? [] : [addScore(fileHash, result.score, result.profile)],
-          ),
-        );
-        if (finalResults.some((result) => result.profile !== null)) {
+        await Promise.all(finalResults.flatMap((result) => saveScore(fileHash, result, singer)));
+        if (singer !== undefined || finalResults.some((result) => result.profile !== null)) {
           await queryClient.invalidateQueries({ queryKey: PROFILES });
         }
       } catch (error) {
@@ -168,11 +190,15 @@ export function usePlaybackResult(
           }),
         );
       }
-      showResults();
+      if (plan.show) {
+        showResults();
+      } else {
+        handleExit();
+      }
     })();
   }, [
-    booth,
-    boothResult,
+    boothShowsResults,
+    boothSinger,
     breakdownForRef,
     clearSkipOutroPending,
     fileHash,
@@ -211,7 +237,7 @@ export function usePlaybackResult(
     (nextPlayers: readonly PlaybackPlayer[] = players) => playNext([...nextPlayers]),
     [playNext, players],
   );
-  const hasNext = !booth && queuePlayback && entries.length > 0;
+  const hasNext = queuePlayback && entries.length > 0;
 
   return {
     open: showResult,
@@ -220,6 +246,7 @@ export function usePlaybackResult(
     nextPending: isPreparing,
     onBack,
     onNext: hasNext ? onNext : undefined,
-    autoExit: booth,
+    skipToNext: entries.length > 0 ? onNext : undefined,
+    autoExit: booth !== null,
   };
 }

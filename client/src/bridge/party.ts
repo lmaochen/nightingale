@@ -35,7 +35,15 @@ export type PartyCommand = 'pause' | 'resume' | 'skip';
 /** The subset of playback controls the host accepts from guests. */
 export type PartyControl = Extract<
   PlaybackControl,
-  { type: 'skip-intro' | 'skip-outro' | 'set-guide-volume' | 'select-theme' | 'select-flavor' }
+  {
+    type:
+      | 'skip-intro'
+      | 'skip-outro'
+      | 'skip-gap'
+      | 'set-guide-volume'
+      | 'select-theme'
+      | 'select-flavor';
+  }
 >;
 
 /** The fixed set of reactions the host accepts from guests. */
