@@ -46,7 +46,7 @@ OFFICIAL_VIDEO_TYPE = "MUSIC_VIDEO_TYPE_OMV"
 OTHER_VERSION_RE = re.compile(
     r"\b(live|lyrics?|cover|karaoke|reaction|remix|instrumental|slowed|audio|"
     r"sped[ -]?up|nightcore|8d|visuali[sz]er|tutorial|teaser|trailer|"
-    r"shorts?|acoustic|performance|session)\b",
+    r"shorts?|acoustic|performance|session|re-?fix|mashup|bootleg|extended)\b",
     re.IGNORECASE,
 )
 DECORATION_RE = re.compile(
