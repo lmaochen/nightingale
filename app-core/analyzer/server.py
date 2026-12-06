@@ -23,11 +23,64 @@ Stdin is not a command channel: the server exits when its parent dies.
 """
 
 import json
+import math
 import os
 import secrets
 import socket
 import sys
 import threading
+
+THREAD_COUNT_ENV_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+CGROUP_V1_CPU_DIRS = ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct")
+
+
+def _read_text(path):
+    try:
+        with open(path, encoding="ascii") as f:
+            return f.read().strip()
+    except (OSError, ValueError):
+        return None
+
+
+def _cgroup_cpu_quota():
+    """CPU quota of this container in cores (cgroup v2, then v1), or None when unlimited."""
+    v2 = _read_text("/sys/fs/cgroup/cpu.max")
+    if v2 is not None:
+        quota, _, period = v2.partition(" ")
+        if quota.isdigit() and period.isdigit() and int(period) > 0:
+            return int(quota) / int(period)
+        return None
+    for cpu_dir in CGROUP_V1_CPU_DIRS:
+        quota = _read_text(os.path.join(cpu_dir, "cpu.cfs_quota_us"))
+        period = _read_text(os.path.join(cpu_dir, "cpu.cfs_period_us"))
+        if quota and period and quota.isdigit() and period.isdigit() and int(period) > 0:
+            return int(quota) / int(period)
+    return None
+
+
+def _limit_threads_to_cpu_quota():
+    """Size the math thread pools to the container CPU quota.
+
+    A quota does not hide cores, so PyTorch and CTranslate2 would start one
+    thread per host core and spend the run throttled by the kernel. Must run
+    before torch is imported; values already set in the environment win.
+    """
+    quota = _cgroup_cpu_quota()
+    if quota is None:
+        return
+    visible = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    threads = max(1, math.ceil(quota))
+    if not visible or threads >= visible:
+        return
+    for name in THREAD_COUNT_ENV_VARS:
+        os.environ.setdefault(name, str(threads))
+    print(
+        f"[nightingale:LOG] CPU quota {quota:g} of {visible} cores; using {threads} threads",
+        file=sys.stderr, flush=True,
+    )
+
+
+_limit_threads_to_cpu_quota()
 
 if os.name == "nt":
     import huggingface_hub.file_download as _hf_dl
