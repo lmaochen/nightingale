@@ -198,12 +198,53 @@ def safe_name(text, fallback):
     return name[:180] or fallback
 
 
-def download_audio(spotdl, song):
+def song_folder(out_dir, song):
+    album_artist = getattr(song, "album_artist", None) or (
+        song.artists[0] if song.artists else ""
+    )
+    return (
+        out_dir
+        / safe_name(album_artist, "Unknown Artist")
+        / safe_name(song.album_name, "Unknown Album")
+    )
+
+
+def track_stem(song):
+    title = safe_name(song.name, "Untitled")
+    number = getattr(song, "track_number", None)
+    if not isinstance(number, int) or number <= 0:
+        return title
+    prefix = f"{number:02d}"
+    disc = getattr(song, "disc_number", None)
+    discs = getattr(song, "disc_count", None)
+    if isinstance(disc, int) and isinstance(discs, int) and discs > 1:
+        prefix = f"{disc}-{prefix}"
+    return f"{prefix} - {title}"
+
+
+def remove_empty_parents(folder, out_dir):
+    while folder != out_dir and folder.is_relative_to(out_dir):
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+        folder = folder.parent
+
+
+def download_audio(spotdl, song, out_dir):
     emit({"event": "stage", "stage": "downloading"})
     _, path = spotdl.download(song)
     if path is None or not Path(path).is_file():
         raise RequestError("No matching audio was found on YouTube Music")
-    return Path(path)
+    source = Path(path)
+    target = song_folder(out_dir, song) / f"{track_stem(song)}{source.suffix.lower()}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        source.unlink(missing_ok=True)
+    else:
+        source.replace(target)
+    remove_empty_parents(source.parent, out_dir)
+    return target
 
 
 def video_views(row):
@@ -307,14 +348,14 @@ def download_video(song, out_dir, ffmpeg, cookies):
     if row is None:
         return None
 
-    artist_dir = out_dir / safe_name(artist, "Unknown Artist")
+    folder = song_folder(out_dir, song)
     stem = safe_name(song.name, "Untitled")
-    target = artist_dir / f"{stem}.mp4"
+    target = folder / f"{stem}.mp4"
     if target.exists():
         return target
 
-    artist_dir.mkdir(parents=True, exist_ok=True)
-    staging = artist_dir / f".{stem}.download"
+    folder.mkdir(parents=True, exist_ok=True)
+    staging = folder / f".{stem}.download"
     height = f"[height<={MAX_VIDEO_HEIGHT}]"
     options = {
         "format": (
@@ -341,18 +382,11 @@ def download_video(song, out_dir, ffmpeg, cookies):
             raise RequestError("The music video download did not produce a file")
         tag_video(ffmpeg, downloaded, target, song)
     finally:
-        for leftover in artist_dir.glob(f"{glob_escape(staging.name)}*"):
+        for leftover in folder.glob(f"{glob_escape(staging.name)}*"):
             leftover.unlink(missing_ok=True)
         if not target.exists():
-            remove_if_empty(artist_dir)
+            remove_empty_parents(folder, out_dir)
     return target
-
-
-def remove_if_empty(directory):
-    try:
-        directory.rmdir()
-    except OSError:
-        pass
 
 
 def glob_escape(name):
@@ -595,7 +629,8 @@ def download_soulseek(slskd, song, out_dir, ffmpeg):
         raise RequestError("no MP3 320 or FLAC match")
 
     emit({"event": "stage", "stage": "downloading"})
-    stem = safe_name(f"{', '.join(song.artists)} - {song.name}", "Untitled")
+    folder = song_folder(out_dir, song)
+    stem = track_stem(song)
     last_error = None
     for username, remote, size, audio_format in candidates:
         try:
@@ -603,11 +638,12 @@ def download_soulseek(slskd, song, out_dir, ffmpeg):
         except RequestError as error:
             last_error = error
             continue
-        target = out_dir / f"{stem}.{audio_format}"
+        target = folder / f"{stem}.{audio_format}"
         staging = out_dir / f".{stem}.soulseek.{audio_format}"
         try:
             tag_audio(ffmpeg, source, staging, song)
             verify_audio(staging, audio_format, song)
+            folder.mkdir(parents=True, exist_ok=True)
             staging.replace(target)
         except RequestError as error:
             last_error = error
@@ -639,7 +675,7 @@ def download(track_id, out_dir, ffmpeg, video, cookies):
     spotdl = init_spotdl(
         ffmpeg,
         {
-            "output": str(out_dir / "{artists} - {title}.{output-ext}"),
+            "output": str(out_dir / ".incoming" / "{artists} - {title}.{output-ext}"),
             "format": "mp3",
             "overwrite": "skip",
             "threads": 1,
@@ -660,7 +696,7 @@ def download(track_id, out_dir, ffmpeg, video, cookies):
             youtube_error = error
     if path is None:
         try:
-            path = download_audio(spotdl, song)
+            path = download_audio(spotdl, song, out_dir)
         except Exception as error:
             youtube_error = error
     if path is None:
