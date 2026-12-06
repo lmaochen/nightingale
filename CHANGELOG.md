@@ -24,12 +24,14 @@ below.
 
 ### Improvements
 
+- Lyrics stay in sync on fast songs such as rap: when the lyrics found online come with line timings for the same recording, each line is now held to its timing and only the words inside it are timed. Re-analyze a song's lyrics to pick this up.
 - A small blue hint now appears on the profile picture and next to “Re-run Setup” for existing installs that should re-run setup to pick up the new analysis optimizations. It disappears for good once setup is run again.
 - Playback now requests a screen wake lock while a song is actively playing, so mobile and desktop browsers stop dimming or locking the screen mid-song. The lock releases on pause, on song end, and when the tab is backgrounded, and is re-requested automatically once the tab is visible again while still playing. No effect where the browser doesn't support the Wake Lock API. Check [caniuse](https://caniuse.com/wake-lock) for capabilities.
 - Separating vocals with the karaoke model is more than twice as fast on NVIDIA GPUs, with no audible change to the stems.
 
 ### Fixes
 
+- Songs whose lyrics search returned an incomplete result no longer lose their lyrics and fall back to guessed ones, and aligning line-timed lyrics no longer drifts after a line with a question or exclamation in the middle.
 - Song analysis is faster in Docker containers with a CPU limit: the analyzer now matches its worker threads to the limit instead of fighting it.
 - An empty library folder now says no songs were found once the scan finishes, instead of showing “Connecting…” forever.
 - Lyric lines now scale with viewport width and balance wrapped lines, so medium-length sentences no longer strand their last word on a new line.

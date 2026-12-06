@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tracing::{info, warn};
 use ts_rs::TS;
 
@@ -22,7 +22,7 @@ pub struct LrclibCandidate {
     pub artist_name: String,
     #[serde(default, alias = "albumName")]
     pub album_name: String,
-    #[serde(default, alias = "duration")]
+    #[serde(default, alias = "duration", deserialize_with = "duration_or_zero")]
     pub duration_secs: f64,
     #[serde(skip_deserializing, default)]
     pub lines: Vec<String>,
@@ -35,6 +35,10 @@ pub struct LrclibCandidate {
     #[serde(default, rename = "plainLyrics", skip_serializing)]
     #[ts(skip)]
     plain_lyrics: String,
+}
+
+fn duration_or_zero<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -92,6 +96,10 @@ pub struct SidecarLrc {
 }
 
 const SIDECAR_LRC_MAX_BYTES: u64 = 1024 * 1024;
+
+/// LRCLIB line timings are only trusted for a recording whose length is this
+/// close to the song's; a longer gap usually means a different edit.
+const SYNCED_DURATION_TOLERANCE_SECS: f64 = 5.0;
 
 pub(crate) fn lrclib_candidates(song: &Song) -> Vec<LrclibCandidate> {
     let title = &song.title;
@@ -323,6 +331,11 @@ pub fn align_lrc_lyrics(file_hash: &str, lrc_text: &str) -> Result<(), String> {
     }
 
     let parsed = lrc::parse_lrc(lrc_text)?;
+
+    store_lyrics_and_realign(file_hash, &line_timed_lyrics(&parsed))
+}
+
+fn line_timed_lyrics(parsed: &ParsedLrc) -> LyricsFile {
     let (lines, windows) = parsed
         .segments
         .iter()
@@ -337,13 +350,10 @@ pub fn align_lrc_lyrics(file_hash: &str, lrc_text: &str) -> Result<(), String> {
         })
         .unzip();
 
-    store_lyrics_and_realign(
-        file_hash,
-        &LyricsFile {
-            lines,
-            windows: Some(windows),
-        },
-    )
+    LyricsFile {
+        lines,
+        windows: Some(windows),
+    }
 }
 
 fn store_lyrics_and_realign(file_hash: &str, lyrics: &LyricsFile) -> Result<(), String> {
@@ -521,18 +531,38 @@ pub(crate) fn fetch_lrclib_lyrics(song: &Song, cache: &CacheDir) -> Option<PathB
     }
 
     let candidates = lrclib_candidates(song);
-    let pick = candidates.into_iter().next()?;
+    let timed = candidates
+        .iter()
+        .filter(|candidate| {
+            (candidate.duration_secs - song.duration_secs).abs() <= SYNCED_DURATION_TOLERANCE_SECS
+        })
+        .find_map(|candidate| {
+            let parsed = lrc::parse_lrc(candidate.synced_lyrics.as_deref()?).ok()?;
+            Some((candidate, line_timed_lyrics(&parsed)))
+        });
+    let (pick, lyrics) = match timed {
+        Some(timed) => timed,
+        None => {
+            let pick = candidates.first()?;
+            let lyrics = LyricsFile {
+                lines: pick.lines.clone(),
+                windows: None,
+            };
+            (pick, lyrics)
+        }
+    };
 
     info!(
-        "[lrclib] Picked \"{}\" from \"{}\" (duration {:.0}s, delta {:.1}s)",
+        "[lrclib] Picked \"{}\" from \"{}\" (duration {:.0}s, delta {:.1}s, line timings: {})",
         pick.track_name,
         pick.album_name,
         pick.duration_secs,
-        (pick.duration_secs - song.duration_secs).abs()
+        (pick.duration_secs - song.duration_secs).abs(),
+        lyrics.windows.is_some()
     );
-    info!("[lrclib] Extracted {} lines", pick.lines.len());
+    info!("[lrclib] Extracted {} lines", lyrics.lines.len());
 
-    match write_lyrics_file(cache, &song.file_hash, &pick.lines) {
+    match write_lyrics_json(cache, &song.file_hash, &lyrics) {
         Ok(out) => {
             info!("[lrclib] Lyrics saved to {}", out.display());
             Some(out)

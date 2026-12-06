@@ -216,24 +216,45 @@ def _hold_words_in_window(words: list[dict], window_end: float) -> None:
         words[-1]["end"] = round(max(words[-1]["end"], window_end), 3)
 
 
-def _chars_per_window_line(align_result: dict, counts: list[int]) -> list[list[dict]]:
-    """Aligned chars of each line when every line was its own alignment segment.
+def _unspaced_len(text: str) -> int:
+    return sum(1 for char in text if not char.isspace())
 
-    A segment the aligner could not place comes back with no words, so lines
-    are matched to output segments one by one instead of slicing a flat char
-    stream, which would shift every later line. ``counts`` is each line's
-    alignment-char count; a line whose segment failed gets no chars.
+
+def _segments_per_window_line(align_result: dict, texts: list[str]) -> list[list[dict]]:
+    """Output segments of each line when every line was its own alignment segment.
+
+    The aligner splits a line into one output segment per sentence, so a line
+    with a question mark in the middle comes back as two. Output segments are
+    handed out in order until they cover the line's text, which keeps every
+    later line on its own timings. A line the aligner could not place comes
+    back as one segment with no words.
     """
     segments = align_result.get("segments", [])
+    position = 0
     lines: list[list[dict]] = []
-    for index, count in enumerate(counts):
-        chars = (
-            _collect_aligned({"segments": [segments[index]]})[:count]
-            if index < len(segments)
-            else []
-        )
-        lines.append(chars)
+    for text in texts:
+        target = _unspaced_len(text)
+        covered = 0
+        group: list[dict] = []
+        while covered < target and position < len(segments):
+            segment = segments[position]
+            position += 1
+            group.append(segment)
+            covered += _unspaced_len(segment.get("text", ""))
+        lines.append(group)
     return lines
+
+
+def _chars_per_window_line(align_result: dict, texts: list[str]) -> list[list[dict]]:
+    """Aligned chars of each line when every line was its own alignment segment.
+
+    ``texts`` is each line's alignment text; a line whose segment failed gets
+    no chars.
+    """
+    return [
+        _collect_aligned({"segments": group})[:len(text)]
+        for group, text in zip(_segments_per_window_line(align_result, texts), texts)
+    ]
 
 
 def _trim_words_to_vocals(segments: list[dict], audio) -> None:
@@ -337,7 +358,7 @@ def _map_chars_to_lines_cjk(
     skipped_empty = 0
     window_chars = (
         _chars_per_window_line(
-            align_result, [sum(len(r) for _, r in pairs) for pairs in line_token_pairs],
+            align_result, ["".join(r for _, r in pairs) for pairs in line_token_pairs],
         )
         if line_windows is not None
         else None
@@ -510,8 +531,8 @@ def _map_qwen_units_to_lines(
     line_lens = [cjk.qwen_kept_len(line) for line in clean_lines]
     window_units = (
         [
-            _collect_aligned({"segments": [segment]})
-            for segment in align_result.get("segments", [])
+            _collect_aligned({"segments": group})
+            for group in _segments_per_window_line(align_result, clean_lines)
         ]
         if line_windows is not None
         else None
@@ -658,8 +679,8 @@ def _map_words_to_lines(
     ai = 0
     window_words = (
         [
-            _collect_aligned({"segments": [segment]})
-            for segment in align_result.get("segments", [])
+            _collect_aligned({"segments": group})
+            for group in _segments_per_window_line(align_result, clean_lines)
         ]
         if line_windows is not None
         else None
