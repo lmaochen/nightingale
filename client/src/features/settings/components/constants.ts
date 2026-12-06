@@ -5,6 +5,7 @@ import {
 } from '@/features/playback/lib/pitch/constants';
 import type { TranslationKey } from '@/i18n';
 import type { AppConfig } from '@/types/AppConfig';
+import type { GuestListLimit } from '@/types/GuestListLimit';
 
 export { PLAYBACK_SCALE_MAX, PLAYBACK_SCALE_MIN } from '@/features/playback/lib/display-scale';
 
@@ -131,7 +132,8 @@ export const DEFAULTS = {
   playback_fast_start_instrumental_first: false,
   auto_rescan_seconds: 0,
   auto_analyze_new_content: false,
-  downtify_base_url: null,
+  song_request_videos: null,
+  song_request_guest_list_limit: null,
   karaoke_enabled: null,
   karaoke_pin: null,
   karaoke_display_name: null,
@@ -167,14 +169,24 @@ export const DEFAULTS = {
   | 'playback_fast_start_instrumental_first'
   | 'auto_rescan_seconds'
   | 'auto_analyze_new_content'
-  | 'downtify_base_url'
+  | 'song_request_videos'
+  | 'song_request_guest_list_limit'
   | 'karaoke_enabled'
   | 'karaoke_pin'
   | 'karaoke_display_name'
   | 'karaoke_allow_guest_controls'
 >;
 
-export const DEFAULT_DOWNTIFY_BASE_URL = 'http://karaoke.local:8000';
+export const DEFAULT_SONG_REQUEST_VIDEOS = true;
+export const DEFAULT_GUEST_LIST_LIMIT: GuestListLimit = { mode: 'capped', tracks: 25 };
+export const GUEST_LIST_LIMIT_OPTIONS: readonly GuestListLimit[] = [
+  { mode: 'songs_only' },
+  { mode: 'capped', tracks: 10 },
+  { mode: 'capped', tracks: 25 },
+  { mode: 'capped', tracks: 50 },
+  { mode: 'capped', tracks: 100 },
+  { mode: 'unlimited' },
+];
 export const DEFAULT_KARAOKE_ENABLED = true;
 export const DEFAULT_KARAOKE_PIN = '1234';
 export const DEFAULT_KARAOKE_DISPLAY_NAME = 'Host';
@@ -227,13 +239,14 @@ export const NAV = {
   library: {
     autoRescan: 1,
     autoAnalyzeNewContent: 2,
-    downtifyBaseUrl: 3,
+    requestVideos: 3,
   },
   karaoke: {
     enabled: 1,
     pin: 2,
     displayName: 3,
     allowGuestControls: 4,
+    guestListLimit: 5,
   },
 } as const;
 
@@ -277,10 +290,10 @@ export function getSettingsStops(
     return [TAB_COUNT, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2];
   }
   if (tab === 'library') {
-    return [TAB_COUNT, 1, 2, 1, 2];
+    return [TAB_COUNT, 1, 2, 2, 2];
   }
   if (tab === 'karaoke') {
-    return [TAB_COUNT, 2, 1, 1, 2, 2];
+    return [TAB_COUNT, 2, 1, 1, 2, GUEST_LIST_LIMIT_OPTIONS.length, 2];
   }
 
   return isParakeet

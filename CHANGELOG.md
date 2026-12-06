@@ -18,6 +18,7 @@ below.
 - Added French as an interface language.
 - Playback now has matching sliders for overall volume and guide vocals, plus pickers for microphone, background theme and video flavor, a monitor toggle, and a play/pause button, shown compactly with a single click to reveal the full controls and another to hide them for an uncluttered screen, with Nightingale remembering which of the three you left them in, with keyboard shortcuts shown as key caps beside each control. On touch screens these replace the old block of large on-screen buttons. Your choices carry over to future songs, and overall volume also controls the final score sound.
 - Songs now carry a genre, read from file tags or the source library (Jellyfin/Navidrome/Plex) when available. The library sidebar gets a new Genres section, and genre is a filter alongside artist and album.
+- Request songs without a separate Downtify server. The host and karaoke guests can search, or paste a Spotify song, album, playlist, or artist link, and Nightingale downloads the songs into a Requests folder in your library. When an official music video exists it can come along and play as the background, which you can switch off per song or turn off in Settings. A setting decides how much of a playlist a guest can add at once, and songs that were already downloaded are never fetched twice.
 
 ### Improvements
 

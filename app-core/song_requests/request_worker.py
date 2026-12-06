@@ -1,0 +1,372 @@
+"""Song request worker for Nightingale, built on spotDL.
+
+Commands (one JSON object per stdout line):
+
+    lookup --limit N --ffmpeg PATH -- QUERY
+        Search text, or a Spotify track/album/playlist/artist link.
+        -> {"kind", "title", "total", "tracks": [{"id", "title", "artists",
+           "album", "duration_ms"}]}
+
+    download --id TRACK_ID --out-dir DIR --ffmpeg PATH [--video]
+        -> {"event": "stage", "stage": "matching" | "downloading"}
+        -> {"event": "done", "file": PATH_RELATIVE_TO_OUT_DIR}
+        -> {"event": "error", "message": TEXT}
+
+Every failure is reported as {"event": "error", ...} with exit code 1.
+"""
+
+import argparse
+import json
+import logging
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TRACK_ID_RE = re.compile(r"^[A-Za-z0-9]{22}$")
+LINK_RE = re.compile(
+    r"^(?:https?://open\.spotify\.com/(?:intl-[a-z-]+/)?|spotify:)"
+    r"(track|album|playlist|artist)[/:]([A-Za-z0-9]{22})"
+)
+SEARCH_LIMIT = 15
+MAX_VIDEO_HEIGHT = 1080
+LENGTH_SLACK_SECONDS = 45
+OFFICIAL_VIDEO_TYPE = "MUSIC_VIDEO_TYPE_OMV"
+OTHER_VERSION_RE = re.compile(
+    r"\b(live|lyrics?|cover|karaoke|reaction|remix|instrumental|slowed|audio|"
+    r"sped[ -]?up|nightcore|8d|visuali[sz]er|tutorial|teaser|trailer|"
+    r"shorts?|acoustic|performance|session)\b",
+    re.IGNORECASE,
+)
+DECORATION_RE = re.compile(
+    r"\s*[\(\[][^\)\]]*\b(official|video|clip|mv|hd|4k|hq|remaster(?:ed)?)\b"
+    r"[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+TITLE_SUFFIX_RE = re.compile(
+    r"\s*(?:[\(\[](?:feat\.?|ft\.?|with)\s[^\)\]]*[\)\]]|-\s.*)$",
+    re.IGNORECASE,
+)
+UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+PROTOCOL_OUT = sys.stdout
+
+
+class RequestError(Exception):
+    pass
+
+
+def emit(payload):
+    PROTOCOL_OUT.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    PROTOCOL_OUT.flush()
+
+
+def init_spotdl(ffmpeg, downloader_settings=None):
+    from spotdl import Spotdl
+    from spotdl.utils.config import SPOTIFY_OPTIONS
+
+    return Spotdl(
+        client_id=SPOTIFY_OPTIONS["client_id"],
+        client_secret=SPOTIFY_OPTIONS["client_secret"],
+        headless=True,
+        downloader_settings={**(downloader_settings or {}), "ffmpeg": ffmpeg},
+    )
+
+
+def track_payload(track_id, title, artists, album, duration_seconds):
+    duration_ms = None
+    if isinstance(duration_seconds, (int, float)) and duration_seconds > 0:
+        duration_ms = int(duration_seconds * 1000)
+    return {
+        "id": track_id,
+        "title": str(title or "").strip(),
+        "artists": [str(a).strip() for a in artists or [] if str(a).strip()],
+        "album": str(album).strip() if album else None,
+        "duration_ms": duration_ms,
+    }
+
+
+def song_payload(song):
+    track_id = getattr(song, "song_id", None) or ""
+    if not TRACK_ID_RE.match(track_id):
+        return None
+    return track_payload(
+        track_id,
+        getattr(song, "name", ""),
+        getattr(song, "artists", []),
+        getattr(song, "album_name", None),
+        getattr(song, "duration", None),
+    )
+
+
+def search_payload(item):
+    track_id = item.get("id") or ""
+    if not TRACK_ID_RE.match(track_id):
+        return None
+    duration_ms = item.get("duration_ms")
+    return track_payload(
+        track_id,
+        item.get("name"),
+        [a.get("name") for a in item.get("artists") or [] if isinstance(a, dict)],
+        (item.get("album") or {}).get("name"),
+        duration_ms / 1000 if isinstance(duration_ms, (int, float)) else None,
+    )
+
+
+def lookup(query, limit, ffmpeg):
+    from spotdl.types.album import Album
+    from spotdl.types.artist import Artist
+    from spotdl.types.playlist import Playlist
+    from spotdl.types.song import Song
+
+    init_spotdl(ffmpeg)
+    link = LINK_RE.match(query)
+
+    if link is None:
+        raw = Song.search(query)
+        items = (raw.get("tracks") or {}).get("items") or []
+        tracks = [t for t in (search_payload(i) for i in items[:SEARCH_LIMIT]) if t]
+        return {"kind": "search", "title": None, "total": len(tracks), "tracks": tracks}
+
+    kind, entity_id = link.groups()
+    url = f"https://open.spotify.com/{kind}/{entity_id}"
+
+    if kind == "track":
+        payload = song_payload(Song.from_url(url))
+        tracks = [payload] if payload else []
+        return {"kind": "track", "title": None, "total": len(tracks), "tracks": tracks}
+
+    list_type = {"album": Album, "playlist": Playlist, "artist": Artist}[kind]
+    song_list = list_type.from_url(url, fetch_songs=False)
+    tracks = []
+    seen = set()
+    for song in song_list.songs:
+        payload = song_payload(song)
+        if payload is None or payload["id"] in seen:
+            continue
+        seen.add(payload["id"])
+        tracks.append(payload)
+    return {
+        "kind": kind,
+        "title": getattr(song_list, "name", None),
+        "total": len(tracks),
+        "tracks": tracks[:limit],
+    }
+
+
+def safe_name(text, fallback):
+    name = UNSAFE_NAME_RE.sub("_", str(text or "")).strip(" .")
+    return name[:180] or fallback
+
+
+def download_audio(spotdl, song):
+    emit({"event": "stage", "stage": "downloading"})
+    _, path = spotdl.download(song)
+    if path is None or not Path(path).is_file():
+        raise RequestError("No matching audio was found on YouTube Music")
+    return Path(path)
+
+
+def video_views(row):
+    text = str(row.get("views") or "").strip().upper().replace(",", "")
+    match = re.match(r"^([0-9]+(?:\.[0-9]+)?)([KMB]?)", text)
+    if match is None:
+        return 0.0
+    scale = {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[match.group(2)]
+    return float(match.group(1)) * scale
+
+
+def video_seconds(row):
+    value = row.get("duration_seconds")
+    if isinstance(value, (int, float)) and value > 0:
+        return float(value)
+    return None
+
+
+def pick_music_video(rows, song):
+    from rapidfuzz import fuzz
+
+    wanted_versions = {w.lower() for w in OTHER_VERSION_RE.findall(song.name)}
+    base_title = TITLE_SUFFIX_RE.sub("", song.name).strip().lower() or song.name.lower()
+    song_artists = {a.lower() for a in song.artists}
+    duration = float(song.duration) if song.duration else None
+    best = None
+
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("videoId"):
+            continue
+        if row.get("videoType") != OFFICIAL_VIDEO_TYPE:
+            continue
+        raw_title = str(row.get("title") or "")
+        versions = {w.lower() for w in OTHER_VERSION_RE.findall(raw_title)}
+        if versions - wanted_versions:
+            continue
+        clean_title = DECORATION_RE.sub("", raw_title).strip()
+        if fuzz.partial_ratio(base_title, clean_title.lower()) < 85:
+            continue
+        row_artists = {
+            str(a.get("name", "")).lower()
+            for a in row.get("artists") or []
+            if isinstance(a, dict)
+        }
+        if song_artists and not any(
+            fuzz.ratio(a, b) >= 85 for a in song_artists for b in row_artists
+        ):
+            continue
+        length = video_seconds(row)
+        if duration and length:
+            if length < duration - LENGTH_SLACK_SECONDS:
+                continue
+            if length > duration * 2 + LENGTH_SLACK_SECONDS:
+                continue
+        views = video_views(row)
+        if best is None or views > best[0]:
+            best = (views, row)
+
+    return best[1] if best else None
+
+
+def tag_video(ffmpeg, source, target, song):
+    command = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        str(source),
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-movflags",
+        "+faststart",
+        "-metadata",
+        f"title={song.name}",
+        "-metadata",
+        f"artist={', '.join(song.artists)}",
+        "-metadata",
+        f"album={song.album_name or ''}",
+        "-metadata:s:a:0",
+        f"title={song.name}",
+        str(target),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RequestError("Could not tag the downloaded video")
+
+
+def download_video(song, out_dir, ffmpeg):
+    from ytmusicapi import YTMusic
+    from yt_dlp import YoutubeDL
+
+    emit({"event": "stage", "stage": "matching"})
+    artist = song.artists[0] if song.artists else ""
+    title = TITLE_SUFFIX_RE.sub("", song.name).strip() or song.name
+    rows = YTMusic().search(f"{artist} {title}", filter="videos", limit=10)
+    row = pick_music_video(rows, song)
+    if row is None:
+        return None
+
+    artist_dir = out_dir / safe_name(artist, "Unknown Artist")
+    stem = safe_name(song.name, "Untitled")
+    target = artist_dir / f"{stem}.mp4"
+    if target.exists():
+        return target
+
+    artist_dir.mkdir(parents=True, exist_ok=True)
+    staging = artist_dir / f".{stem}.download"
+    height = f"[height<={MAX_VIDEO_HEIGHT}]"
+    options = {
+        "format": (
+            f"bv*{height}[vcodec^=avc1]+ba[ext=m4a]/b{height}[ext=mp4]/"
+            f"bv*{height}+ba/b{height}/b"
+        ),
+        "merge_output_format": "mp4",
+        "outtmpl": str(staging) + ".%(ext)s",
+        "ffmpeg_location": ffmpeg,
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+    }
+
+    emit({"event": "stage", "stage": "downloading"})
+    try:
+        with YoutubeDL(options) as ydl:
+            ydl.download([f"https://www.youtube.com/watch?v={row['videoId']}"])
+        downloaded = Path(str(staging) + ".mp4")
+        if not downloaded.is_file():
+            raise RequestError("The music video download did not produce a file")
+        tag_video(ffmpeg, downloaded, target, song)
+    finally:
+        for leftover in artist_dir.glob(f"{glob_escape(staging.name)}*"):
+            leftover.unlink(missing_ok=True)
+    return target
+
+
+def glob_escape(name):
+    return re.sub(r"([\[\]*?])", r"[\1]", name)
+
+
+def download(track_id, out_dir, ffmpeg, video):
+    from spotdl.types.song import Song
+
+    if not TRACK_ID_RE.match(track_id):
+        raise RequestError("Invalid track id")
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    spotdl = init_spotdl(
+        ffmpeg,
+        {
+            "output": str(out_dir / "{artists} - {title}.{output-ext}"),
+            "format": "mp3",
+            "overwrite": "skip",
+            "threads": 1,
+            "simple_tui": True,
+            "log_level": "ERROR",
+        },
+    )
+    emit({"event": "stage", "stage": "matching"})
+    song = Song.from_url(f"https://open.spotify.com/track/{track_id}")
+
+    path = download_video(song, out_dir, ffmpeg) if video else None
+    if path is None:
+        path = download_audio(spotdl, song)
+    return path.relative_to(out_dir).as_posix()
+
+
+def main():
+    sys.stdout = sys.stderr
+    logging.basicConfig(level=logging.ERROR, stream=sys.stderr)
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    lookup_cmd = commands.add_parser("lookup")
+    lookup_cmd.add_argument("--limit", type=int, required=True)
+    lookup_cmd.add_argument("--ffmpeg", required=True)
+    lookup_cmd.add_argument("query")
+
+    download_cmd = commands.add_parser("download")
+    download_cmd.add_argument("--id", required=True)
+    download_cmd.add_argument("--out-dir", required=True)
+    download_cmd.add_argument("--ffmpeg", required=True)
+    download_cmd.add_argument("--video", action="store_true")
+
+    args = parser.parse_args()
+    try:
+        if args.command == "lookup":
+            emit(lookup(args.query.strip(), max(1, args.limit), args.ffmpeg))
+        else:
+            name = download(args.id, args.out_dir, args.ffmpeg, args.video)
+            emit({"event": "done", "file": name})
+    except Exception as error:
+        message = str(error).strip() or type(error).__name__
+        emit({"event": "error", "message": message[:300]})
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

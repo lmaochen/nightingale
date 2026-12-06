@@ -18,6 +18,6 @@ export const JELLYFIN_HEALTH = ['jellyfin-health'];
 export const NAVIDROME_HEALTH = ['navidrome-health'];
 export const PLEX_HEALTH = ['plex-health'];
 export const MIC_DEVICES = ['mic-devices'];
-export const DOWNTIFY_QUEUE = ['downtify-queue'];
+export const SONG_REQUEST_QUEUE = ['song-request-queue'];
 export const REMOTE_MICROPHONES = ['remote-microphones'];
 export const REMOTE_LANGUAGE = ['remote-language'];

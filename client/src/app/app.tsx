@@ -9,11 +9,11 @@ import { loadInterfaceLanguage } from '@/bridge/remote-control';
 import { LibraryPage } from '@/features/library/library-page';
 import { MenuLayout } from '@/features/menu/menu';
 import { MenuFocusProvider } from '@/features/menu/providers/menu-focus-context';
-import { useDowntifyQueueSync } from '@/features/playback/hooks/use-downtify-queue-sync';
 import { useKaraokeHostAutoplay } from '@/features/playback/hooks/use-karaoke-host-autoplay';
 import { Playback } from '@/features/playback/playback';
 import { RemoteQueuePage } from '@/features/remote/remote-queue';
 import { SettingsPage } from '@/features/settings/settings';
+import { useSongRequestLibrarySync } from '@/features/song-requests/hooks/use-song-request-library-sync';
 import { useUpdate } from '@/features/updates/queries/use-update';
 import { syncLanguagePreference, useTranslation } from '@/i18n';
 import { KaraokeHostPage } from '@/pages/karaoke/host';
@@ -41,8 +41,8 @@ const UpdateAutoCheck = () => {
   return null;
 };
 
-const DowntifyQueueAutoSync = () => {
-  useDowntifyQueueSync();
+const SongRequestLibrarySync = () => {
+  useSongRequestLibrarySync();
 
   return null;
 };
@@ -56,7 +56,7 @@ const KaraokeHostAutoplay = () => {
 const InnerWrapper = () => (
   <>
     <MenuFocusProvider>
-      <DowntifyQueueAutoSync />
+      <SongRequestLibrarySync />
       <BrowserRouter>
         <KaraokeHostAutoplay />
         <TauriAppShell>

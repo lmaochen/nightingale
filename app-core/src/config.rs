@@ -182,6 +182,19 @@ pub enum LyricsPosition {
     Bottom,
 }
 
+/// How much of a playlist, album, or artist a karaoke guest may request in
+/// one go. The host is never limited.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+#[ts(export)]
+pub enum GuestListLimit {
+    SongsOnly,
+    Capped { tracks: u32 },
+    Unlimited,
+}
+
+const DEFAULT_GUEST_LIST_TRACKS: u32 = 25;
+
 pub(crate) const ANALYZER_SETUP_REFRESH_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -259,8 +272,12 @@ pub struct AppConfig {
     pub karaoke_display_name: Option<String>,
     /// Whether non-host guests can use playback/settings/admin controls.
     pub karaoke_allow_guest_controls: Option<bool>,
-    /// Base URL for the local Downtify instance used by "Request Song".
-    pub downtify_base_url: Option<String>,
+    /// How many tracks of a playlist, album, or artist a guest may request
+    /// at once. `None` means the default cap.
+    pub song_request_guest_list_limit: Option<GuestListLimit>,
+    /// Download the official music video (as a video song) instead of audio
+    /// only when one is found.
+    pub song_request_videos: Option<bool>,
     /// Periodically trigger a background library rescan. `None`/`0` disables
     /// automatic rescans.
     pub auto_rescan_seconds: Option<u64>,
@@ -362,7 +379,8 @@ impl Default for AppConfig {
             karaoke_pin: None,
             karaoke_display_name: None,
             karaoke_allow_guest_controls: None,
-            downtify_base_url: None,
+            song_request_guest_list_limit: None,
+            song_request_videos: None,
             auto_rescan_seconds: None,
             auto_analyze_new_content: None,
             lyrics_position: None,
@@ -598,6 +616,17 @@ impl AppConfig {
 
     pub fn karaoke_allow_guest_controls(&self) -> bool {
         self.karaoke_allow_guest_controls.unwrap_or(true)
+    }
+
+    pub fn song_request_guest_list_limit(&self) -> GuestListLimit {
+        self.song_request_guest_list_limit
+            .unwrap_or(GuestListLimit::Capped {
+                tracks: DEFAULT_GUEST_LIST_TRACKS,
+            })
+    }
+
+    pub fn song_request_videos(&self) -> bool {
+        self.song_request_videos.unwrap_or(true)
     }
 
     pub fn playback_performance_mode(&self) -> bool {

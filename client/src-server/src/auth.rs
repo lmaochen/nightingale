@@ -46,9 +46,9 @@ const GUEST_COMMANDS: &[&str] = &[
     "load_library_menu_items",
     "load_playback_queue",
     "get_media_endpoint",
-    "downtify_search_songs",
-    "downtify_load_queue",
-    "downtify_queue_download",
+    "song_request_lookup_guest",
+    "song_request_enqueue_guest",
+    "song_request_queue",
 ];
 
 /// Who the current request belongs to. Inserted as a request extension so the

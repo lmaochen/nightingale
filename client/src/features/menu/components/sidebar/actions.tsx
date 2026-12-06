@@ -271,7 +271,7 @@ export const Actions = ({ registerCallback, focusedSidebarIndex }: ActionsProps)
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setMode('request-song')}>
                 <SearchIcon />
-                Request Song
+                {t('songRequests.title')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {

@@ -8,9 +8,9 @@ use std::{
 use app_core::{
     AnalysisQueue, AppConfig, CacheStats, LibraryMenuItems, LibrarySource, LoadSongsParams,
     PixabayVideoDownloaded, PlaybackQueue, PlaybackSession, PlaybackSessionStore, ProfileStore,
-    SongTarget, SongsStore, ensure_mp3_stems_ready_payload, load_lyrics_file, load_sidecar_lrc,
-    save_lyrics_and_realign, search_lrclib_for_hash, shift_key_done_payload,
-    shift_tempo_done_payload,
+    RequestTrack, Requester, SongRequestError, SongRequestQueue, SongTarget, SongsStore,
+    ensure_mp3_stems_ready_payload, load_lyrics_file, load_sidecar_lrc, save_lyrics_and_realign,
+    search_lrclib_for_hash, shift_key_done_payload, shift_tempo_done_payload,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,6 +40,7 @@ pub struct CommandState {
     playback_progress: Arc<Mutex<PlaybackProgress>>,
     playback_options: Arc<Mutex<PlaybackOptions>>,
     remote_microphones: Arc<Mutex<Vec<RemoteMicrophone>>>,
+    song_requests: SongRequestQueue,
 }
 
 impl CommandState {
@@ -52,6 +53,7 @@ impl CommandState {
             playback_progress: Arc::new(Mutex::new(PlaybackProgress::default())),
             playback_options: Arc::new(Mutex::new(PlaybackOptions::default())),
             remote_microphones: Arc::new(Mutex::new(Vec::new())),
+            song_requests: SongRequestQueue::default(),
         }
     }
 
@@ -706,33 +708,15 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
                 .map_err(|e| ApiError::internal(e.to_string()))?;
             Ok(serde_json::to_value(items).map_err(serde_err)?)
         }
-        "downtify_search_songs" => {
-            #[derive(Deserialize)]
-            struct Args {
-                query: String,
-            }
-            let args: Args = deserialize(payload)?;
-            let config = AppConfig::load();
-            let songs =
-                app_core::downtify_search_songs(&args.query, config.downtify_base_url.as_deref())
-                    .map_err(|e| ApiError::bad_request(e.to_string()))?;
-            Ok(serde_json::to_value(songs).map_err(serde_err)?)
+        "song_request_lookup" => song_request_lookup_cmd(payload, Requester::Host).await,
+        "song_request_lookup_guest" => song_request_lookup_cmd(payload, Requester::Guest).await,
+        "song_request_enqueue" => song_request_enqueue_cmd(&state, payload, Requester::Host),
+        "song_request_enqueue_guest" => song_request_enqueue_cmd(&state, payload, Requester::Guest),
+        "song_request_queue" => {
+            Ok(serde_json::to_value(state.song_requests.snapshot()).map_err(serde_err)?)
         }
-        "downtify_load_queue" => {
-            let config = AppConfig::load();
-            let queue = app_core::downtify_load_queue(config.downtify_base_url.as_deref())
-                .map_err(|e| ApiError::bad_request(e.to_string()))?;
-            Ok(serde_json::to_value(queue).map_err(serde_err)?)
-        }
-        "downtify_queue_download" => {
-            #[derive(Deserialize)]
-            struct Args {
-                song: Value,
-            }
-            let args: Args = deserialize(payload)?;
-            let config = AppConfig::load();
-            app_core::downtify_queue_download(args.song, config.downtify_base_url.as_deref())
-                .map_err(|e| ApiError::bad_request(e.to_string()))?;
+        "song_request_clear_finished" => {
+            state.song_requests.clear_finished();
             Ok(Value::Null)
         }
 
@@ -978,6 +962,46 @@ struct SongTargetLanguageArgs {
 #[derive(Deserialize)]
 struct SaveConfigArgs {
     config: AppConfig,
+}
+
+fn song_request_err(error: SongRequestError) -> ApiError {
+    match error {
+        SongRequestError::Invalid(message) | SongRequestError::Unavailable(message) => {
+            ApiError::bad_request(message)
+        }
+        SongRequestError::Failed(message) => ApiError::internal(message),
+    }
+}
+
+async fn song_request_lookup_cmd(payload: Value, requester: Requester) -> CmdResult {
+    #[derive(Deserialize)]
+    struct Args {
+        query: String,
+    }
+    let args: Args = deserialize(payload)?;
+    let result =
+        tokio::task::spawn_blocking(move || app_core::lookup_song_request(&args.query, requester))
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .map_err(song_request_err)?;
+    serde_json::to_value(result).map_err(serde_err)
+}
+
+fn song_request_enqueue_cmd(
+    state: &CommandState,
+    payload: Value,
+    requester: Requester,
+) -> CmdResult {
+    #[derive(Deserialize)]
+    struct Args {
+        tracks: Vec<RequestTrack>,
+    }
+    let args: Args = deserialize(payload)?;
+    let outcome = state
+        .song_requests
+        .enqueue(args.tracks, requester)
+        .map_err(song_request_err)?;
+    serde_json::to_value(outcome).map_err(serde_err)
 }
 
 fn save_config_cmd(events: EventEmitter, payload: Value) -> CmdResult {

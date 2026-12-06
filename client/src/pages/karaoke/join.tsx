@@ -3,22 +3,18 @@ import { Loader2Icon } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { toast } from 'sonner';
 
-import {
-  downtifyLoadQueue,
-  downtifyQueueDownload,
-  downtifySearchSongs,
-  type DowntifyQueueEntry,
-  type DowntifySong,
-} from '@/bridge/downtify';
 import { convertFileSrc } from '@/bridge/media';
+import { isSongRequestActive, type RequestTrack } from '@/bridge/song-requests';
 import { loadAnalysisQueue, loadSongs } from '@/bridge/songs';
 import { useLibraryMenuItems } from '@/features/library/queries/use-library-menu-items';
 import { useJukeboxSession } from '@/features/playback/hooks/use-jukebox-session';
+import { SongRequestPanel } from '@/features/song-requests/components/song-request-panel';
+import { useSongRequestQueue } from '@/features/song-requests/queries/use-song-request-queue';
+import { useTranslation } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
-import { ANALYSIS_QUEUE, DOWNTIFY_QUEUE } from '@/shared/query-keys';
+import { ANALYSIS_QUEUE } from '@/shared/query-keys';
 import type { Song } from '@/types/Song';
 
 const DEFAULT_JOIN_NAME = 'Guest';
@@ -38,7 +34,6 @@ type PendingImport = {
   key: string;
   title: string;
   artist: string;
-  song: DowntifySong;
   stage: ImportStage;
 };
 
@@ -73,28 +68,8 @@ function artistAnchorId(initial: string): string {
   return `join-artist-anchor-${initial}`;
 }
 
-function pendingKey(song: DowntifySong): string {
-  if (typeof song.song_id === 'string' && song.song_id.length > 0) {
-    return `song_id:${song.song_id}`;
-  }
-  if (typeof song.url === 'string' && song.url.length > 0) {
-    return `url:${song.url}`;
-  }
-  return `raw:${JSON.stringify(song)}`;
-}
-
-function pendingTitle(song: DowntifySong): string {
-  return typeof song.name === 'string' && song.name.trim().length > 0 ? song.name : 'Unknown title';
-}
-
-function pendingArtist(song: DowntifySong): string {
-  if (Array.isArray(song.artists) && song.artists.length > 0) {
-    return song.artists.filter((v) => typeof v === 'string').join(', ') || 'Unknown artist';
-  }
-  return 'Unknown artist';
-}
-
 export function KaraokeJoinPage() {
+  const { t } = useTranslation();
   const { connected, snapshot, me, actions } = useJukeboxSession();
   const [name, setName] = useState(DEFAULT_JOIN_NAME);
   const [searchParams] = useSearchParams();
@@ -106,25 +81,9 @@ export function KaraokeJoinPage() {
   const [showArtistSection, setShowArtistSection] = useState(true);
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<Song[]>([]);
-  const [importQuery, setImportQuery] = useState('');
-  const [importSearching, setImportSearching] = useState(false);
-  const [importResults, setImportResults] = useState<DowntifySong[]>([]);
-  const [downloadingSongId, setDownloadingSongId] = useState<string | null>(null);
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilterMode>(DEFAULT_LIBRARY_FILTER);
   const [pendingImports, setPendingImports] = useState<PendingImport[]>([]);
-  const downtifyQueueQuery = useQuery({
-    queryKey: DOWNTIFY_QUEUE,
-    queryFn: downtifyLoadQueue,
-    enabled: true,
-    refetchInterval: 2000,
-  });
-  const downtifyActiveQueue = useMemo(
-    () =>
-      (downtifyQueueQuery.data ?? []).filter(
-        (entry: DowntifyQueueEntry) => entry.status === 'queued' || entry.status === 'downloading',
-      ),
-    [downtifyQueueQuery.data],
-  );
+  const { data: requestJobs = [] } = useSongRequestQueue();
   const analysisQuery = useQuery({
     queryKey: ANALYSIS_QUEUE,
     queryFn: loadAnalysisQueue,
@@ -277,55 +236,19 @@ export function KaraokeJoinPage() {
     }
   };
 
-  const handleImportSearch = async (e: FormEvent) => {
-    e.preventDefault();
-    const q = importQuery.trim();
-    if (!q) {
-      return;
-    }
-    setImportSearching(true);
-    try {
-      setImportResults(await downtifySearchSongs(q));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      toast.error(`Downtify search failed: ${message}`);
-    } finally {
-      setImportSearching(false);
-    }
-  };
-
-  const queueDowntifyDownload = async (song: DowntifySong) => {
-    const songId = pendingKey(song);
-    setDownloadingSongId(songId);
+  const handleRequested = (tracks: readonly RequestTrack[]) => {
     setPendingImports((prev) => {
-      if (prev.some((entry) => entry.key === songId)) {
-        return prev;
-      }
-      return [
-        ...prev,
-        {
-          key: songId,
-          title: pendingTitle(song),
-          artist: pendingArtist(song),
-          song,
+      const known = new Set(prev.map((entry) => entry.key));
+      const added = tracks
+        .filter((track) => !known.has(track.id))
+        .map((track): PendingImport => ({
+          key: track.id,
+          title: track.title || 'Unknown title',
+          artist: track.artists.join(', ') || 'Unknown artist',
           stage: { kind: 'downloading' },
-        },
-      ];
+        }));
+      return added.length > 0 ? [...prev, ...added] : prev;
     });
-    try {
-      await downtifyQueueDownload(song);
-      toast.success('Queued in Downtify. Will auto-add to karaoke queue once analyzed.');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      toast.error(`Queue failed: ${message}`);
-      setPendingImports((prev) =>
-        prev.map((entry) =>
-          entry.key === songId ? { ...entry, stage: { kind: 'failed', message } } : entry,
-        ),
-      );
-    } finally {
-      setDownloadingSongId(null);
-    }
   };
 
   useEffect(() => {
@@ -374,11 +297,19 @@ export function KaraokeJoinPage() {
           return a.includes(normalizedArtist) || normalizedArtist.includes(a);
         });
         if (!matched) {
-          if (entry.stage.kind === 'downloading') {
-            changed = true;
-            return { ...entry, stage: { kind: 'waiting-library' as const } };
+          if (entry.stage.kind !== 'downloading') {
+            return entry;
           }
-          return entry;
+          const job = requestJobs.find((candidate) => candidate.track.id === entry.key);
+          if (job?.status.state === 'failed') {
+            changed = true;
+            return { ...entry, stage: { kind: 'failed' as const, message: job.status.message } };
+          }
+          if (job && isSongRequestActive(job.status)) {
+            return entry;
+          }
+          changed = true;
+          return { ...entry, stage: { kind: 'waiting-library' as const } };
         }
 
         const analysisStatus = fullAnalysisEntries[matched.file_hash];
@@ -416,7 +347,7 @@ export function KaraokeJoinPage() {
       });
       return changed ? next : prev;
     });
-  }, [actions, catalogSongs, fullAnalysisEntries, queuedHashes]);
+  }, [actions, catalogSongs, fullAnalysisEntries, queuedHashes, requestJobs]);
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -712,85 +643,11 @@ export function KaraokeJoinPage() {
         </div>
 
         <div id="join-import" className="rounded-lg border border-border/60 p-4 scroll-mt-20">
-          <h2 className="text-lg font-semibold">Add to Library (Downtify)</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Search or paste a track/URL and queue a download into your Nightingale library.
+          <h2 className="text-lg font-semibold">{t('songRequests.title')}</h2>
+          <p className="mt-1 mb-3 text-xs text-muted-foreground">
+            {t('songRequests.guestDescription')}
           </p>
-          <form onSubmit={handleImportSearch} className="mt-3 flex flex-col gap-2 sm:flex-row">
-            <Input
-              value={importQuery}
-              onChange={(e) => setImportQuery(e.target.value)}
-              placeholder="Song name or URL"
-              disabled={!me}
-            />
-            <Button
-              type="submit"
-              className="w-full sm:w-auto"
-              disabled={!me || importSearching || !importQuery.trim()}
-            >
-              {importSearching ? <Loader2Icon className="size-4 animate-spin" /> : 'Search'}
-            </Button>
-          </form>
-          <div className="mt-3 grid gap-2 max-h-48 overflow-y-auto pr-1">
-            {importResults.map((song) => {
-              const songId =
-                typeof song.song_id === 'string' && song.song_id.length > 0
-                  ? song.song_id
-                  : typeof song.url === 'string' && song.url.length > 0
-                    ? song.url
-                    : JSON.stringify(song);
-              const title =
-                typeof song.name === 'string' && song.name ? song.name : 'Unknown title';
-              const artists = Array.isArray(song.artists)
-                ? song.artists.join(', ')
-                : 'Unknown artist';
-              return (
-                <div
-                  key={songId}
-                  className="flex flex-col gap-2 rounded-md border p-2 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{title}</p>
-                    <p className="truncate text-xs text-muted-foreground">{artists}</p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="w-full sm:w-auto"
-                    disabled={!me || downloadingSongId === songId}
-                    onClick={() => void queueDowntifyDownload(song)}
-                  >
-                    {downloadingSongId === songId ? 'Queueing...' : 'Download'}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-          {downtifyActiveQueue.length > 0 && (
-            <div className="mt-3 max-h-28 space-y-1 overflow-y-auto rounded-md border border-border/60 p-2">
-              <p className="text-xs font-medium text-muted-foreground">Download progress</p>
-              {downtifyActiveQueue.map((entry, idx) => {
-                const song = entry.song ?? {};
-                const title =
-                  typeof song.name === 'string' && song.name.trim().length > 0
-                    ? song.name
-                    : 'Unknown title';
-                const progress =
-                  typeof entry.progress === 'number' ? Math.round(entry.progress) : 0;
-                return (
-                  <div key={`${title}-${idx}`} className="text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate">{title}</span>
-                      <span className="shrink-0">{progress}%</span>
-                    </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-muted">
-                      <div className="h-full bg-primary" style={{ width: `${progress}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <SongRequestPanel audience="guest" disabled={!me} onQueued={handleRequested} />
           {analysisEntries.length > 0 && (
             <div className="mt-3 max-h-28 space-y-1 overflow-y-auto rounded-md border border-border/60 p-2">
               <p className="text-xs font-medium text-muted-foreground">Analysis progress</p>

@@ -2,6 +2,7 @@
 import type { BackgroundSelection } from './BackgroundSelection';
 import type { CachePaths } from './CachePaths';
 import type { CustomBackground } from './CustomBackground';
+import type { GuestListLimit } from './GuestListLimit';
 import type { LibrarySource } from './LibrarySource';
 import type { LyricsPosition } from './LyricsPosition';
 import type { PlaybackPlayer } from './PlaybackPlayer';
@@ -86,9 +87,15 @@ export type AppConfig = {
    */
   karaoke_allow_guest_controls: boolean | null;
   /**
-   * Base URL for the local Downtify instance used by "Request Song".
+   * How many tracks of a playlist, album, or artist a guest may request
+   * at once. `null` means the default cap.
    */
-  downtify_base_url: string | null;
+  song_request_guest_list_limit: GuestListLimit | null;
+  /**
+   * Download the official music video (as a video song) instead of audio
+   * only when one is found.
+   */
+  song_request_videos: boolean | null;
   /**
    * Periodically trigger a background library rescan. `null`/`0` disables it.
    */

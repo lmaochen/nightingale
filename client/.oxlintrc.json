@@ -192,7 +192,6 @@
         "src/features/menu/components/request-song.tsx",
         "src/features/menu/components/reanalyze-all.tsx",
         "src/features/playback/hooks/use-audio-player.ts",
-        "src/features/playback/hooks/use-downtify-queue-sync.ts",
         "src/features/playback/hooks/use-jukebox-session.ts",
         "src/features/playback/hooks/use-karaoke-host-autoplay.ts",
         "src/features/playback/hooks/use-playback-result.ts",
@@ -201,7 +200,6 @@
         "src/features/playback/playback-inner.tsx",
         "src/features/playback/providers/playback-transport-context.tsx",
         "src/features/settings/settings.tsx",
-        "src/bridge/downtify.ts",
         "src/bridge/playback.tauri.ts"
       ],
       "rules": {

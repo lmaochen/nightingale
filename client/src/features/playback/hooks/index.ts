@@ -1,4 +1,3 @@
-export { useDowntifyQueueSync } from './use-downtify-queue-sync';
 export { useGuideControls } from './use-guide-controls';
 export { useJukeboxSession } from './use-jukebox-session';
 export { useKaraokeHostAutoplay } from './use-karaoke-host-autoplay';

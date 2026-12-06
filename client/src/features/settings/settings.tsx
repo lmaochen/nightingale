@@ -15,11 +15,13 @@ import {
   AUTO_RESCAN_SECONDS_MAX,
   AUTO_RESCAN_SECONDS_MIN,
   AUTO_RESCAN_SECONDS_STEP,
-  DEFAULT_DOWNTIFY_BASE_URL,
+  DEFAULT_GUEST_LIST_LIMIT,
   DEFAULT_KARAOKE_ALLOW_GUEST_CONTROLS,
   DEFAULT_KARAOKE_DISPLAY_NAME,
   DEFAULT_KARAOKE_ENABLED,
   DEFAULT_KARAOKE_PIN,
+  DEFAULT_SONG_REQUEST_VIDEOS,
+  GUEST_LIST_LIMIT_OPTIONS,
   DEFAULTS,
   LYRICS_HORIZONTAL_POSITIONS,
   LYRICS_ROMANIZATION_MODES,
@@ -46,7 +48,7 @@ import {
   SettingsSelect,
 } from '@/features/settings/components/settings-controls';
 import { useSettingsNavigation } from '@/features/settings/hooks/use-settings-navigation';
-import { LANGUAGE_OPTIONS, t, useTranslation } from '@/i18n';
+import { formatNumber, LANGUAGE_OPTIONS, t, useTranslation } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import { ButtonGroup } from '@/shared/components/ui/button-group';
 import { Field, FieldGroup } from '@/shared/components/ui/field';
@@ -58,6 +60,7 @@ import { useConfig } from '@/shared/config/use-config';
 import { useConfigMutation } from '@/shared/config/use-config-mutation';
 import { cn } from '@/shared/utils/cn';
 import type { AppConfig } from '@/types/AppConfig';
+import type { GuestListLimit } from '@/types/GuestListLimit';
 
 // WAV sizes used to estimate the extra disk the server PCM cache would need.
 const WAV_STEREO_44K16_BYTES_PER_MINUTE_PER_STEM = 44_100 * 2 * 2 * 60;
@@ -169,14 +172,29 @@ const playbackSettings = (config: AppConfig | undefined) => {
 const librarySettings = (config: AppConfig | undefined) => ({
   autoRescanSeconds: config?.auto_rescan_seconds ?? DEFAULTS.auto_rescan_seconds,
   autoAnalyzeNewContent: config?.auto_analyze_new_content ?? DEFAULTS.auto_analyze_new_content,
-  downtifyBaseUrl: config?.downtify_base_url ?? DEFAULT_DOWNTIFY_BASE_URL,
+  requestVideos: config?.song_request_videos ?? DEFAULT_SONG_REQUEST_VIDEOS,
 });
+
+const guestListLimitKey = (limit: GuestListLimit): string =>
+  limit.mode === 'capped' ? `capped-${limit.tracks}` : limit.mode;
+
+const guestListLimitLabel = (limit: GuestListLimit): string => {
+  switch (limit.mode) {
+    case 'songs_only':
+      return t('settings.songRequests.songsOnly');
+    case 'capped':
+      return formatNumber(limit.tracks);
+    case 'unlimited':
+      return t('settings.songRequests.noLimit');
+  }
+};
 
 const karaokeSettings = (config: AppConfig | undefined) => ({
   enabled: config?.karaoke_enabled ?? DEFAULT_KARAOKE_ENABLED,
   pin: config?.karaoke_pin ?? DEFAULT_KARAOKE_PIN,
   displayName: config?.karaoke_display_name ?? DEFAULT_KARAOKE_DISPLAY_NAME,
   allowGuestControls: config?.karaoke_allow_guest_controls ?? DEFAULT_KARAOKE_ALLOW_GUEST_CONTROLS,
+  guestListLimit: config?.song_request_guest_list_limit ?? DEFAULT_GUEST_LIST_LIMIT,
 });
 
 const pendingValue = <T,>(input: T | null, saved: T): T => input ?? saved;
@@ -249,8 +267,6 @@ export const SettingsPage = () => {
   const vocalThresholdPct = vocalThresholdPctInput ?? analysis.vocalThreshold;
   const [autoRescanSecondsInput, setAutoRescanSeconds] = useState<number | null>(null);
   const autoRescanSeconds = autoRescanSecondsInput ?? library.autoRescanSeconds;
-  const [downtifyBaseUrlDraft, setDowntifyBaseUrlDraft] = useState<string | null>(null);
-  const downtifyBaseUrlValue = downtifyBaseUrlDraft ?? library.downtifyBaseUrl;
   const [karaokePinDraft, setKaraokePinDraft] = useState<string | null>(null);
   const karaokePinValue = karaokePinDraft ?? karaoke.pin;
   const [karaokeDisplayNameDraft, setKaraokeDisplayNameDraft] = useState<string | null>(null);
@@ -358,11 +374,6 @@ export const SettingsPage = () => {
     mutate({ auto_rescan_seconds: seconds });
   };
 
-  const commitDowntifyBaseUrl = () => {
-    const trimmed = downtifyBaseUrlValue.trim();
-    mutate({ downtify_base_url: trimmed.length > 0 ? trimmed : null });
-  };
-
   const commitKaraokePin = () => {
     const trimmed = karaokePinValue.trim();
     mutate({ karaoke_pin: trimmed.length > 0 ? trimmed : null });
@@ -419,7 +430,6 @@ export const SettingsPage = () => {
     setLyricsRomanizationMode(DEFAULTS.lyrics_romanization_mode);
     setVocalThresholdPct(DEFAULTS.vocal_detection_threshold_pct);
     setAutoRescanSeconds(DEFAULTS.auto_rescan_seconds);
-    setDowntifyBaseUrlDraft(DEFAULT_DOWNTIFY_BASE_URL);
     setKaraokePinDraft(DEFAULT_KARAOKE_PIN);
     setKaraokeDisplayNameDraft(DEFAULT_KARAOKE_DISPLAY_NAME);
   };
@@ -1052,24 +1062,24 @@ export const SettingsPage = () => {
               </Field>
 
               <Field>
-                <Label>Downtify base URL</Label>
-                <Hint>
-                  Nightingale uses this service for Request Song search/download (
-                  {library.downtifyBaseUrl})
-                </Hint>
-                <Input
-                  value={downtifyBaseUrlValue}
-                  onChange={(event) => setDowntifyBaseUrlDraft(event.target.value)}
-                  onBlur={commitDowntifyBaseUrl}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      commitDowntifyBaseUrl();
-                    }
-                  }}
-                  placeholder={DEFAULT_DOWNTIFY_BASE_URL}
-                  className={getFocusClassName(NAV.library.downtifyBaseUrl)}
-                />
+                <Label>{t('settings.songRequests.videos')}</Label>
+                <Hint>{t('settings.songRequests.videosHint')}</Hint>
+                <ButtonGroup>
+                  <Button
+                    variant={library.requestVideos ? 'outline' : 'default'}
+                    onClick={() => mutate({ song_request_videos: false })}
+                    className={getFocusClassName(NAV.library.requestVideos, 0)}
+                  >
+                    {t('settings.songRequests.audioOnly')}
+                  </Button>
+                  <Button
+                    variant={library.requestVideos ? 'default' : 'outline'}
+                    onClick={() => mutate({ song_request_videos: true })}
+                    className={getFocusClassName(NAV.library.requestVideos, 1)}
+                  >
+                    {t('settings.songRequests.musicVideo')}
+                  </Button>
+                </ButtonGroup>
               </Field>
             </FieldGroup>
           </TabsContent>
@@ -1151,6 +1161,27 @@ export const SettingsPage = () => {
                   >
                     Queue Only
                   </Button>
+                </ButtonGroup>
+              </Field>
+
+              <Field>
+                <Label>{t('settings.songRequests.guestListLimit')}</Label>
+                <Hint>{t('settings.songRequests.guestListLimitHint')}</Hint>
+                <ButtonGroup className="flex-wrap">
+                  {GUEST_LIST_LIMIT_OPTIONS.map((option, index) => (
+                    <Button
+                      key={guestListLimitKey(option)}
+                      variant={
+                        guestListLimitKey(option) === guestListLimitKey(karaoke.guestListLimit)
+                          ? 'default'
+                          : 'outline'
+                      }
+                      onClick={() => mutate({ song_request_guest_list_limit: option })}
+                      className={getFocusClassName(NAV.karaoke.guestListLimit, index)}
+                    >
+                      {guestListLimitLabel(option)}
+                    </Button>
+                  ))}
                 </ButtonGroup>
               </Field>
             </FieldGroup>

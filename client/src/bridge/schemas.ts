@@ -181,7 +181,14 @@ export const appConfigSchema: z.ZodType<AppConfig> = z.object({
   karaoke_pin: nullableString,
   karaoke_display_name: nullableString,
   karaoke_allow_guest_controls: nullableBoolean,
-  downtify_base_url: nullableString,
+  song_request_guest_list_limit: z
+    .discriminatedUnion('mode', [
+      z.object({ mode: z.literal('songs_only') }),
+      z.object({ mode: z.literal('capped'), tracks: z.number() }),
+      z.object({ mode: z.literal('unlimited') }),
+    ])
+    .nullable(),
+  song_request_videos: nullableBoolean,
   auto_rescan_seconds: nullableNumber,
   auto_analyze_new_content: nullableBoolean,
   lyrics_position: z.enum(['top', 'center', 'bottom']).nullable(),

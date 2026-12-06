@@ -2,7 +2,6 @@ mod analyzer;
 mod backgrounds;
 mod cache;
 mod config;
-mod downtify;
 mod error;
 mod library_db;
 mod library_menu;
@@ -20,6 +19,7 @@ mod scanner;
 mod secret;
 mod song;
 mod song_export;
+mod song_requests;
 mod source;
 mod usdx;
 mod vendor;
@@ -41,11 +41,7 @@ pub use cache::{
     clear_videos, default_nightingale_dir, nightingale_dir, normalized_target_path, same_path,
     set_default_data_path,
 };
-pub use config::{AppConfig, LibrarySource, WindowState};
-pub use downtify::{
-    load_queue as downtify_load_queue, queue_download as downtify_queue_download,
-    search_songs as downtify_search_songs,
-};
+pub use config::{AppConfig, GuestListLimit, LibrarySource, WindowState};
 pub use library_db::{init_library, library_db_path};
 pub use library_menu::{LibraryMenuItem, LibraryMenuItems, load_library_menu_items};
 pub use library_model::{
@@ -73,6 +69,10 @@ pub use remote_control::{REMOTE_PORT, RemoteControl, RemoteInfo, lan_base, lan_i
 pub use scanner::{CacheReconcileSummary, reconcile_cache, start_scan};
 pub use song::{Song, SongOrigin};
 pub use song_export::{export_song_nge, exports_dir};
+pub use song_requests::{
+    EnqueueOutcome, LookupKind, LookupResult, RequestJob, RequestStatus, RequestTrack, Requester,
+    SongRequestError, SongRequestQueue, SongRequestSnapshot, lookup as lookup_song_request,
+};
 pub use source::{
     JellyfinAuth, JellyfinSource, MediaSource, NavidromeAuth, NavidromeSource, PlexAuth,
     PlexSource, SourceKind, active_source,
@@ -113,7 +113,6 @@ pub fn startup() -> Result<(), String> {
     }
 
     scanner::ensure_auto_rescan_loop();
-    scanner::ensure_downtify_queue_loop();
 
     if AppConfig::load().auto_analyze() {
         let _ = enqueue(SongTarget::Filter {
