@@ -91,26 +91,6 @@ def align_lyrics(
         print(f"[nightingale:LOG] Detected language: '{language}'", flush=True)
         progress(59, f"Detected language: {language}")
 
-    progress(80, f"Final alignment from {vocal_start:.1f}s...")
-
-    import qwen_align
-    if get_align_backend() == "qwen" and qwen_align.is_supported(language):
-        qwen_segments = _align_lyrics_qwen(
-            clean_lines, line_spans, audio, language, vocal_start, vocal_end, pre_align_cleanup,
-            line_windows,
-        )
-        if qwen_segments is not None:
-            _trim_words_to_vocals(qwen_segments, audio)
-            progress(90, f"Alignment complete: {len(qwen_segments)} segments, lang={language}")
-            if qwen_segments:
-                print(f"[nightingale:LOG] First segment: '{qwen_segments[0]['text'][:100]}'", flush=True)
-                print(f"[nightingale:LOG] Last segment: '{qwen_segments[-1]['text'][:100]}'", flush=True)
-            return {"language": language, "segments": qwen_segments, "source": "lyrics"}
-        print(
-            "[nightingale:LOG] Qwen lyrics alignment unavailable; falling back to wav2vec2 path",
-            flush=True,
-        )
-
     line_token_pairs: list[list[tuple[str, str]]] | None = None
     if cjk.is_cjk(language):
         line_token_pairs = [
@@ -130,15 +110,62 @@ def align_lyrics(
         full_text = " ".join(clean_lines)
         segment_texts = clean_lines
 
-    if line_windows is not None:
-        raw_segments = _window_segments(segment_texts, line_windows, duration_secs)
-    else:
-        raw_segments = [{"text": full_text, "start": vocal_start, "end": vocal_end}]
+    def align(raw_segments: list[dict]) -> dict:
+        return align_with_fallback(
+            raw_segments, audio, cjk.align_lang_code(language), a_device, pre_align_cleanup,
+            model_name=cjk.align_model_for(language),
+        )
 
-    align_result = align_with_fallback(
-        raw_segments, audio, cjk.align_lang_code(language), a_device, pre_align_cleanup,
-        model_name=cjk.align_model_for(language),
-    )
+    shifted_windows: list[tuple[float, float]] | None = None
+    if line_windows is not None:
+        progress(70, "Checking line timings against the vocals...")
+        whole_song = align([{"text": full_text, "start": vocal_start, "end": vocal_end}])
+        unit_counts = [
+            len(text) if cjk.is_cjk(language) else len(text.split())
+            for text in segment_texts
+        ]
+        offset = _line_timing_offset(_collect_aligned(whole_song), unit_counts, line_windows)
+        if offset:
+            print(
+                f"[nightingale:LOG] Line timings look {offset:+.2f}s off from the vocals",
+                flush=True,
+            )
+            shifted_windows = [_shift_window(window, offset) for window in line_windows]
+
+    progress(80, f"Final alignment from {vocal_start:.1f}s...")
+
+    import qwen_align
+    if get_align_backend() == "qwen" and qwen_align.is_supported(language):
+        qwen_segments = _align_lyrics_qwen(
+            clean_lines, line_spans, audio, language, vocal_start, vocal_end, pre_align_cleanup,
+            shifted_windows or line_windows,
+        )
+        if qwen_segments is not None:
+            _trim_words_to_vocals(qwen_segments, audio)
+            progress(90, f"Alignment complete: {len(qwen_segments)} segments, lang={language}")
+            if qwen_segments:
+                print(f"[nightingale:LOG] First segment: '{qwen_segments[0]['text'][:100]}'", flush=True)
+                print(f"[nightingale:LOG] Last segment: '{qwen_segments[-1]['text'][:100]}'", flush=True)
+            return {"language": language, "segments": qwen_segments, "source": "lyrics"}
+        print(
+            "[nightingale:LOG] Qwen lyrics alignment unavailable; falling back to wav2vec2 path",
+            flush=True,
+        )
+
+    if line_windows is None:
+        align_result = align([{"text": full_text, "start": vocal_start, "end": vocal_end}])
+    else:
+        align_result = align(_window_segments(segment_texts, line_windows, duration_secs))
+        if shifted_windows is not None:
+            shifted_result = align(_window_segments(segment_texts, shifted_windows, duration_secs))
+            original_fit, shifted_fit = _alignment_fit(align_result), _alignment_fit(shifted_result)
+            print(
+                f"[nightingale:LOG] Alignment fit: {original_fit:.3f} as timed, "
+                f"{shifted_fit:.3f} shifted",
+                flush=True,
+            )
+            if shifted_fit > original_fit:
+                align_result, line_windows = shifted_result, shifted_windows
 
     if cjk.is_cjk(language):
         segments = _map_chars_to_lines_cjk(
@@ -185,6 +212,62 @@ def _line_windows(raw, line_count: int) -> list[tuple[float, float]] | None:
             return None
         windows.append((start, end))
     return windows
+
+
+# The vocals count as agreeing on one offset from the LRC line timings when
+# this share of lines, and at least this many, start within the tolerance of it.
+OFFSET_TOLERANCE_SECONDS = 0.5
+OFFSET_MIN_LINE_SHARE = 0.4
+OFFSET_MIN_LINES = 5
+# Smaller offsets are within what the padded line windows already absorb.
+OFFSET_MIN_SECONDS = 0.25
+
+
+def _line_timing_offset(
+    aligned: list[dict], unit_counts: list[int], windows: list[tuple[float, float]],
+) -> float:
+    """Seconds the LRC line timings should move to match this recording.
+
+    LRC files are often timed against another release whose intro is a little
+    longer or shorter. ``aligned`` is a whole-song alignment of the same lines,
+    one entry per word (per char for CJK) and ``unit_counts`` each line's entry
+    count. Whole-song alignment misplaces individual lines but not the song as
+    a whole, so the offset most lines agree on is the recording's. Returns 0
+    when the lines do not agree on one.
+    """
+    differences: list[float] = []
+    cursor = 0
+    for count, (start, _end) in zip(unit_counts, windows):
+        first = aligned[cursor]["start"] if cursor < len(aligned) else None
+        cursor += count
+        if count and first is not None:
+            differences.append(first - start)
+    differences.sort()
+
+    best: list[float] = []
+    low = 0
+    for high, value in enumerate(differences):
+        while value - differences[low] > 2 * OFFSET_TOLERANCE_SECONDS:
+            low += 1
+        if high - low + 1 > len(best):
+            best = differences[low:high + 1]
+    if len(best) < max(OFFSET_MIN_LINES, OFFSET_MIN_LINE_SHARE * len(windows)):
+        return 0.0
+    offset = best[len(best) // 2]
+    return round(offset, 3) if abs(offset) >= OFFSET_MIN_SECONDS else 0.0
+
+
+def _alignment_fit(align_result: dict) -> float:
+    """Mean aligner confidence over every word, counting unplaced words as 0."""
+    aligned = _collect_aligned(align_result)
+    if not aligned:
+        return 0.0
+    return sum(word["score"] or 0.0 for word in aligned) / len(aligned)
+
+
+def _shift_window(window: tuple[float, float], offset: float) -> tuple[float, float]:
+    start = max(0.0, window[0] + offset)
+    return start, max(start + 0.1, window[1] + offset)
 
 
 def _window_segments(
