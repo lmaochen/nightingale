@@ -16,6 +16,7 @@ use crate::error::NightingaleError;
 use crate::library_db;
 use crate::library_model::{LibraryMenuFilters, SongTarget};
 use crate::lyrics::{fetch_lrclib_lyrics, write_lyrics_file};
+use crate::remote_analyzer::{RemoteAnalyzer, RemoteJob, RemoteOutcome};
 use crate::song::{Song, SongOrigin, TranscriptSource, compute_file_hash, read_transcript_meta};
 use crate::source::{MediaSource, active_source};
 
@@ -991,6 +992,17 @@ fn process_song(initial_hash: &str, cache: &CacheDir) {
         return;
     }
 
+    if analyze_remotely(
+        initial_hash,
+        file_hash,
+        &local_path,
+        lyrics_path.as_deref(),
+        cache,
+        &cmd_json,
+    ) {
+        return;
+    }
+
     let json_str = match serde_json::to_string(&cmd_json) {
         Ok(json) => json,
         Err(error) => {
@@ -1087,6 +1099,67 @@ fn process_song(initial_hash: &str, cache: &CacheDir) {
                 );
                 return;
             }
+        }
+    }
+}
+
+/// Settings of a local analyzer command that describe this machine, not the job.
+const LOCAL_ONLY_COMMAND_KEYS: [&str; 4] = ["type", "audio_path", "cache_path", "lyrics"];
+
+/// Runs the analysis on the remote analyzer when one is configured. Returns
+/// `true` when the job was handled (finished or cancelled); `false` means the
+/// local analyzer should run it.
+fn analyze_remotely(
+    initial_hash: &str,
+    file_hash: &str,
+    local_path: &Path,
+    lyrics_path: Option<&Path>,
+    cache: &CacheDir,
+    command: &serde_json::Value,
+) -> bool {
+    let Some(remote) = RemoteAnalyzer::from_env() else {
+        return false;
+    };
+
+    let mut settings = command.clone();
+    if let Some(map) = settings.as_object_mut() {
+        for key in LOCAL_ONLY_COMMAND_KEYS {
+            map.remove(key);
+        }
+    }
+    let job = RemoteJob {
+        file_hash,
+        audio_path: local_path,
+        lyrics_path,
+        cache_dir: &cache.path,
+        settings: &settings,
+    };
+    let is_cancelled = || {
+        let state = lock_unpoisoned(&ANALYZER);
+        state.cancelled.contains(file_hash) || state.cancelled.contains(initial_hash)
+    };
+    let mut on_progress = |pct: u32, msg: &str| {
+        if !msg.is_empty() {
+            info!("[analyzer] remote progress {pct}% {msg}");
+        }
+        update_queue_status(file_hash, QueuedStatus::Analyzing(pct as usize));
+    };
+
+    match remote.analyze(&job, &mut on_progress, &is_cancelled) {
+        Ok(RemoteOutcome::Done) => {
+            if !discard_cancelled_job(initial_hash, file_hash) {
+                finalize_song(file_hash, cache);
+            }
+            true
+        }
+        Ok(RemoteOutcome::Cancelled) => {
+            let _ = discard_cancelled_job(initial_hash, file_hash);
+            true
+        }
+        Err(error) => {
+            warn!("[analyzer] Remote analysis failed, analyzing locally instead: {error}");
+            update_queue_status(file_hash, QueuedStatus::Analyzing(0));
+            false
         }
     }
 }

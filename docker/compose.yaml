@@ -28,8 +28,13 @@ services:
     # Phones scan the queue QR from the URL you open. Browsing via localhost
     # cannot reveal the host address, so pin the one phones should use:
     #   NIGHTINGALE_REMOTE_URL=http://192.168.1.10:64448 docker compose up -d
+    # No GPU? Analyze songs on a rented cloud GPU instead: deploy
+    # docker/modal_analyzer.py (see its header) and set both variables. Song
+    # audio is uploaded to that service while it is analyzed.
     environment:
       NIGHTINGALE_REMOTE_URL: ${NIGHTINGALE_REMOTE_URL:-}
+      NIGHTINGALE_REMOTE_ANALYZER_URL: ${NIGHTINGALE_REMOTE_ANALYZER_URL:-}
+      NIGHTINGALE_REMOTE_ANALYZER_TOKEN: ${NIGHTINGALE_REMOTE_ANALYZER_TOKEN:-}
     ports:
       - "64448:8080"
     volumes:

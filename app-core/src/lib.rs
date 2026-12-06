@@ -14,6 +14,7 @@ mod playback;
 mod playback_queue;
 mod playback_session;
 mod profile;
+mod remote_analyzer;
 mod remote_control;
 mod scanner;
 mod secret;
