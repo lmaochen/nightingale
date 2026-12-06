@@ -14,7 +14,10 @@ Then point Nightingale at the URL `modal deploy` prints:
     NIGHTINGALE_REMOTE_ANALYZER_URL=https://<workspace>--nightingale-analyzer-web.modal.run
     NIGHTINGALE_REMOTE_ANALYZER_TOKEN=<the same token>
 
-Song audio leaves your machine while it is analyzed. Jobs live on the
+A light web container takes the uploads and hands each song to its own GPU
+container, so up to MAX_GPU_CONTAINERS songs are analyzed at once.
+
+Song audio leaves your machine while it is analyzed. Jobs live on the web
 container's own disk and are deleted when Nightingale has fetched the results,
 after an hour, or when the container stops.
 
@@ -67,11 +70,24 @@ image = (
 
 app = modal.App("nightingale-analyzer", image=image)
 models = modal.Volume.from_name("nightingale-models", create_if_missing=True)
+progress = modal.Dict.from_name("nightingale-analyzer-progress", create_if_missing=True)
 
 JOBS_ROOT = "/tmp/nightingale-jobs"
 JOB_TTL_SECONDS = 3600
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 UPLOAD_KINDS = ("input", "cache")
+MAX_GPU_CONTAINERS = 3
+PROGRESS_INTERVAL_SECONDS = 1.0
+
+
+def read_dir(path: str) -> dict[str, bytes]:
+    import os
+
+    files = {}
+    for name in os.listdir(path):
+        with open(os.path.join(path, name), "rb") as handle:
+            files[name] = handle.read()
+    return files
 
 
 @app.function(
@@ -80,11 +96,110 @@ UPLOAD_KINDS = ("input", "cache")
     memory=16384,
     timeout=3600,
     scaledown_window=60,
-    max_containers=1,
+    max_containers=MAX_GPU_CONTAINERS,
     volumes={"/models": models},
+)
+def analyze(job_id: str, settings: dict, inputs: dict, cache_files: dict) -> dict:
+    """Runs one song through the pipeline and returns the new cache files."""
+    import os
+    import shutil
+    import sys
+    import tempfile
+    import time
+    import traceback
+
+    sys.path.insert(0, "/analyzer")
+    from audio import set_vocal_threshold_pct
+    from gpu import end_of_song_cleanup, hard_free_gpu
+    from pipeline import run_pipeline
+    from whisper_compat import detect_device, is_oom, set_align_backend, set_progress_sink
+
+    base = tempfile.mkdtemp(prefix="nightingale-")
+    input_dir = os.path.join(base, "input")
+    cache_dir = os.path.join(base, "cache")
+    for directory, files in ((input_dir, inputs), (cache_dir, cache_files)):
+        os.makedirs(directory)
+        for name, data in files.items():
+            with open(os.path.join(directory, os.path.basename(name)), "wb") as handle:
+                handle.write(data)
+
+    last_report = 0.0
+
+    def on_progress(pct, msg):
+        nonlocal last_report
+        now = time.monotonic()
+        pct = max(0, min(100, int(pct)))
+        if pct < 100 and now - last_report < PROGRESS_INTERVAL_SECONDS:
+            return
+        last_report = now
+        try:
+            progress[job_id] = {"pct": pct, "msg": str(msg)[:200]}
+        except Exception:
+            pass
+
+    def snapshot() -> dict[str, tuple[int, int]]:
+        return {
+            name: (stat.st_size, stat.st_mtime_ns)
+            for name in os.listdir(cache_dir)
+            for stat in [os.stat(os.path.join(cache_dir, name))]
+        }
+
+    sources = [name for name in os.listdir(input_dir) if name.startswith("source.")]
+    lyrics_path = os.path.join(input_dir, "lyrics.json")
+    seeded = snapshot()
+    on_progress(0, "")
+    try:
+        if len(sources) != 1:
+            raise RuntimeError("expected exactly one uploaded source file")
+        set_progress_sink(on_progress)
+        set_align_backend(settings["align_backend"])
+        set_vocal_threshold_pct(settings["vocal_detection_threshold_pct"])
+        run_pipeline(
+            os.path.join(input_dir, sources[0]), cache_dir, settings["hash"], detect_device(),
+            model_name=settings["model"],
+            beam_size=settings["beam_size"],
+            batch_size=settings["batch_size"],
+            separator=settings["separator"],
+            engine=settings["engine"],
+            lyrics_path=lyrics_path if os.path.isfile(lyrics_path) else None,
+            language_override=settings["language"],
+            whisper_model=None,
+            pre_align_cleanup=end_of_song_cleanup,
+            free_gpu_fn=hard_free_gpu,
+            skip_transcription=settings["skip_transcription"],
+        )
+        changed = [name for name, stat in snapshot().items() if seeded.get(name) != stat]
+        files = {}
+        for name in sorted(changed):
+            with open(os.path.join(cache_dir, name), "rb") as handle:
+                files[name] = handle.read()
+        return {"state": "done", "files": files}
+    except Exception as error:
+        traceback.print_exc(file=sys.stderr)
+        return {
+            "state": "error",
+            "error_kind": "oom" if is_oom(str(error)) else "generic",
+            "msg": str(error)[:500],
+        }
+    finally:
+        end_of_song_cleanup()
+        models.commit()
+        shutil.rmtree(base, ignore_errors=True)
+        try:
+            progress.pop(job_id, None)
+        except Exception:
+            pass
+
+
+@app.function(
+    cpu=1,
+    memory=4096,
+    timeout=3600,
+    scaledown_window=300,
+    max_containers=1,
     secrets=[modal.Secret.from_name("nightingale-analyzer")],
 )
-@modal.concurrent(max_inputs=32)
+@modal.concurrent(max_inputs=64)
 @modal.asgi_app()
 def web():
     import hmac
@@ -113,7 +228,7 @@ def web():
 
     jobs: dict[str, dict] = {}
     jobs_lock = threading.Lock()
-    worker = ThreadPoolExecutor(max_workers=1)
+    waiters = ThreadPoolExecutor(max_workers=16)
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     def authorize(request: Request) -> None:
@@ -165,59 +280,39 @@ def web():
             drop_job(job_id)
             return
 
-        from audio import set_vocal_threshold_pct
-        from gpu import end_of_song_cleanup, hard_free_gpu
-        from pipeline import run_pipeline
-        from whisper_compat import detect_device, is_oom, set_align_backend, set_progress_sink
-
-        def on_progress(pct, msg):
-            job["pct"] = max(0, min(100, int(pct)))
-            job["msg"] = str(msg)[:200]
-
-        settings = job["settings"]
         base = job_dir(job_id)
-        input_dir = os.path.join(base, "input")
         cache_dir = os.path.join(base, "cache")
-        sources = [name for name in os.listdir(input_dir) if name.startswith("source.")]
-        lyrics_path = os.path.join(input_dir, "lyrics.json")
-        seeded = cache_snapshot(job_id)
-        job["state"] = "running"
-
         try:
-            if len(sources) != 1:
-                raise RuntimeError("expected exactly one uploaded source file")
-            set_progress_sink(on_progress)
-            set_align_backend(settings["align_backend"])
-            set_vocal_threshold_pct(settings["vocal_detection_threshold_pct"])
-            run_pipeline(
-                os.path.join(input_dir, sources[0]), cache_dir, settings["hash"], detect_device(),
-                model_name=settings["model"],
-                beam_size=settings["beam_size"],
-                batch_size=settings["batch_size"],
-                separator=settings["separator"],
-                engine=settings["engine"],
-                lyrics_path=lyrics_path if os.path.isfile(lyrics_path) else None,
-                language_override=settings["language"],
-                whisper_model=None,
-                pre_align_cleanup=end_of_song_cleanup,
-                free_gpu_fn=hard_free_gpu,
-                skip_transcription=settings["skip_transcription"],
+            call = analyze.spawn(
+                job_id,
+                job["settings"],
+                read_dir(os.path.join(base, "input")),
+                read_dir(cache_dir),
             )
-            produced = cache_snapshot(job_id)
-            job["files"] = [
-                {"name": name, "size": stat[0]}
-                for name, stat in sorted(produced.items())
-                if seeded.get(name) != stat
-            ]
+            job["call"] = call
+            if job["cancelled"]:
+                call.cancel()
+            result = call.get()
+            if result.get("state") != "done":
+                job["error_kind"] = result.get("error_kind") or "generic"
+                job["msg"] = str(result.get("msg") or "analysis failed")[:500]
+                job["state"] = "error"
+                return
+            listed = []
+            for name, data in sorted(result["files"].items()):
+                path = file_path(job_id, "cache", name)
+                with open(path, "wb") as handle:
+                    handle.write(data)
+                listed.append({"name": name, "size": len(data)})
+            job["files"] = listed
+            job["pct"] = 100
             job["state"] = "done"
         except Exception as error:
             traceback.print_exc(file=sys.stderr)
-            job["error_kind"] = "oom" if is_oom(str(error)) else "generic"
+            job["error_kind"] = "generic"
             job["msg"] = str(error)[:500]
             job["state"] = "error"
         finally:
-            end_of_song_cleanup()
-            models.commit()
             if job["cancelled"]:
                 drop_job(job_id)
 
@@ -276,6 +371,7 @@ def web():
                 "created": time.time(),
                 "uploaded": 0,
                 "cancelled": False,
+                "call": None,
             }
         return {"job_id": job_id}
 
@@ -306,13 +402,19 @@ def web():
             if job["state"] != "created":
                 raise HTTPException(status_code=409, detail="job already started")
             job["state"] = "queued"
-        worker.submit(run_job, job_id)
+        waiters.submit(run_job, job_id)
         return {"state": "queued"}
 
     @api.get("/jobs/{job_id}")
     async def job_status(job_id: str, request: Request):
         authorize(request)
         job = get_job(job_id)
+        if job["state"] in ("queued", "running"):
+            reported = await progress.get.aio(job_id)
+            if reported:
+                job["state"] = "running"
+                job["pct"] = reported["pct"]
+                job["msg"] = reported["msg"]
         return {key: job[key] for key in ("state", "pct", "msg", "error_kind", "files")}
 
     @api.get("/jobs/{job_id}/cache/{name}")
@@ -330,6 +432,9 @@ def web():
         with jobs_lock:
             job["cancelled"] = True
             busy = job["state"] in ("queued", "running")
+            call = job["call"]
+        if call is not None and busy:
+            await call.cancel.aio()
         if not busy:
             drop_job(job_id)
         return {"deleted": True}

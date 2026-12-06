@@ -89,6 +89,7 @@ const SERVER_IDLE_POLL: Duration = Duration::from_secs(30);
 /// Longest silence from the analyzer before the current request is treated as
 /// stalled.
 const SERVER_EVENT_TIMEOUT: Duration = Duration::from_secs(3600);
+const REMOTE_PARALLEL_ANALYSES: usize = 3;
 
 struct ServerProcess {
     child: Child,
@@ -338,7 +339,7 @@ fn spawn_idle_watchdog() {
 
                 let busy = {
                     let state = lock_unpoisoned(&ANALYZER);
-                    state.worker_running || state.active_hash.is_some()
+                    state.workers > 0 || !state.active.is_empty()
                 };
                 if busy {
                     idle_since = None;
@@ -365,7 +366,7 @@ fn stop_idle_server() -> Option<u32> {
     let mut guard = ANALYZER_SERVER.try_lock().ok()?;
     let pid = {
         let state = lock_unpoisoned(&ANALYZER);
-        if state.worker_running || state.active_hash.is_some() {
+        if state.workers > 0 || !state.active.is_empty() {
             return None;
         }
         guard.as_ref()?.child.id()
@@ -379,19 +380,29 @@ fn stop_idle_server() -> Option<u32> {
 
 struct AnalyzerState {
     queue: VecDeque<String>,
-    active_hash: Option<String>,
+    active: HashSet<String>,
     cancelled: HashSet<String>,
-    worker_running: bool,
+    workers: usize,
 }
 
 static ANALYZER: LazyLock<Mutex<AnalyzerState>> = LazyLock::new(|| {
     Mutex::new(AnalyzerState {
         queue: VecDeque::new(),
-        active_hash: None,
+        active: HashSet::new(),
         cancelled: HashSet::new(),
-        worker_running: false,
+        workers: 0,
     })
 });
+
+/// Songs analyzed at once. The remote analyzer runs each song on its own
+/// GPU; the local analyzer is one process and takes songs one by one.
+fn parallel_analyses() -> usize {
+    if RemoteAnalyzer::from_env().is_some() {
+        REMOTE_PARALLEL_ANALYSES
+    } else {
+        1
+    }
+}
 
 static FORCE_TRANSCRIBE: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -538,25 +549,25 @@ fn enqueue_hashes(mut hashes: Vec<String>, skip_persisted: bool) -> usize {
         {
             continue;
         }
-        if state.active_hash.as_deref() != Some(&file_hash)
-            && !state.queue.iter().any(|hash| hash == &file_hash)
+        if !state.active.contains(&file_hash) && !state.queue.iter().any(|hash| hash == &file_hash)
         {
             state.queue.push_back(file_hash.clone());
             newly_queued.push(file_hash);
         }
     }
 
-    let should_start = !state.worker_running && !state.queue.is_empty();
-    if should_start {
-        state.worker_running = true;
-    }
+    let start = state
+        .queue
+        .len()
+        .min(parallel_analyses().saturating_sub(state.workers));
+    state.workers += start;
     drop(state);
 
     for hash in &newly_queued {
         let _ = library_db::analysis_queue_upsert_row(hash, "queued", None, None);
     }
 
-    if should_start {
+    for _ in 0..start {
         spawn_worker();
     }
 
@@ -594,8 +605,7 @@ pub fn cancel_analysis(target: SongTarget) -> Result<usize, String> {
         let persisted_busy = persisted.entries.get(&hash).is_some_and(|status| {
             matches!(status, QueuedStatus::Queued | QueuedStatus::Analyzing(_))
         });
-        let active =
-            state.active_hash.as_deref() == Some(&hash) && (persisted_busy || has_active_row);
+        let active = state.active.contains(&hash) && (persisted_busy || has_active_row);
         let queued = state.queue.iter().any(|queued_hash| queued_hash == &hash);
 
         if !persisted_busy && !active && !queued {
@@ -876,12 +886,11 @@ fn spawn_worker() {
                 let mut state = lock_unpoisoned(&ANALYZER);
                 match state.queue.pop_front() {
                     Some(hash) => {
-                        state.active_hash = Some(hash.clone());
+                        state.active.insert(hash.clone());
                         hash
                     }
                     None => {
-                        state.worker_running = false;
-                        state.active_hash = None;
+                        state.workers = state.workers.saturating_sub(1);
                         return;
                     }
                 }
@@ -889,8 +898,7 @@ fn spawn_worker() {
 
             process_song(&file_hash, &cache);
 
-            let mut state = lock_unpoisoned(&ANALYZER);
-            state.active_hash = None;
+            lock_unpoisoned(&ANALYZER).active.remove(&file_hash);
         }
     });
 }
