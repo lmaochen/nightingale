@@ -38,6 +38,7 @@ const requestJobSchema = z.object({
   track: requestTrackSchema,
   requester: z.enum(['host', 'guest']),
   status: requestStatusSchema,
+  eta_seconds: z.number().nullable(),
 });
 
 export type SongRequestJob = z.infer<typeof requestJobSchema>;

@@ -1,6 +1,7 @@
 import {
   AlignLeftIcon,
   AudioLinesIcon,
+  ChevronsUpIcon,
   ImageIcon,
   LanguagesIcon,
   MicIcon,
@@ -34,6 +35,7 @@ type AnalysisHandler = (fileHash: string) => void | Promise<void>;
 
 type AnalysisHandlers = {
   enqueueOne: AnalysisHandler;
+  prioritizeOne: AnalysisHandler;
   cancelAnalysisOne: AnalysisHandler;
   deleteSongCache: AnalysisHandler;
   reanalyzeFull: AnalysisHandler;
@@ -96,6 +98,17 @@ export function buildActionGroups({
             onClick: () => analysis.enqueueOne(song.file_hash),
           },
     ];
+
+    if (status.isAnalyzing !== true) {
+      notReadyGroup.push({
+        icon: ChevronsUpIcon,
+        title: 'library.songDetails.songActions.analyzeNext',
+        description: 'library.songDetails.songActions.moveToTheFrontOfTheAnalysisQueue',
+        onClick: run(t('library.songActions.analyzingNext', { title: song.title }), () =>
+          analysis.prioritizeOne(song.file_hash),
+        ),
+      });
+    }
 
     if (supportsProvideLyrics) {
       notReadyGroup.push({

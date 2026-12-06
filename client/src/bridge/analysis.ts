@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import type { LibraryMenuFilters } from '@/types/LibraryMenuFilters';
 import type { ShiftDone } from '@/types/ShiftDone';
 import type { SongTarget } from '@/types/SongTarget';
@@ -12,6 +14,17 @@ export const songsByFilter = (filters: LibraryMenuFilters): SongTarget => ({
 
 export const enqueue = async (target: SongTarget): Promise<number> => {
   return await invoke<number>('enqueue', { target });
+};
+
+const analysisEstimatesSchema = z.object({ finish_in: z.record(z.string(), z.number()) });
+
+export type AnalysisEstimates = z.infer<typeof analysisEstimatesSchema>;
+
+export const loadAnalysisEstimates = async (): Promise<AnalysisEstimates> =>
+  analysisEstimatesSchema.parse(await invoke('analysis_estimates'));
+
+export const prioritizeAnalysis = async (target: SongTarget): Promise<number> => {
+  return await invoke<number>('prioritize_analysis', { target });
 };
 
 export const cancelAnalysis = async (target: SongTarget): Promise<number> => {

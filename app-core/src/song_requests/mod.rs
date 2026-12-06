@@ -11,6 +11,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ pub use watch::{WatchedPlaylist, WatchedPlaylistView};
 
 use crate::{
     config::{AppConfig, GuestListLimit, LibrarySource},
+    eta::{RecentDurations, RunningJob, finish_times},
     scanner,
 };
 
@@ -150,6 +152,10 @@ pub struct RequestJob {
     pub track: RequestTrack,
     pub requester: Requester,
     pub status: RequestStatus,
+    /// Estimated seconds until this request is in the library.
+    pub eta_seconds: Option<u64>,
+    #[serde(skip)]
+    download_started: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,10 +175,11 @@ struct QueueState {
     next_id: u64,
     workers: usize,
     downloaded_since_idle: bool,
+    recent: RecentDurations,
 }
 
 enum NextJob {
-    Run(RequestJob),
+    Run(Box<RequestJob>),
     /// No queued job is left; the last worker to stop rescans the library
     /// when anything was downloaded since the queue was last idle.
     Stop {
@@ -196,9 +203,44 @@ impl SongRequestQueue {
     }
 
     pub fn snapshot(&self) -> SongRequestSnapshot {
-        SongRequestSnapshot {
-            jobs: self.lock().jobs.iter().cloned().collect(),
+        let state = self.lock();
+        let mut jobs: Vec<RequestJob> = state.jobs.iter().cloned().collect();
+        let running: Vec<usize> = (0..jobs.len())
+            .filter(|&index| {
+                matches!(
+                    jobs[index].status,
+                    RequestStatus::Preparing | RequestStatus::Matching | RequestStatus::Downloading
+                )
+            })
+            .collect();
+        let queued: Vec<usize> = (0..jobs.len())
+            .filter(|&index| matches!(jobs[index].status, RequestStatus::Queued))
+            .collect();
+        let running_jobs: Vec<RunningJob> = running
+            .iter()
+            .map(|&index| RunningJob {
+                elapsed: jobs[index]
+                    .download_started
+                    .map_or(Duration::ZERO, |started| started.elapsed()),
+                progress: None,
+            })
+            .collect();
+        let (running_left, queued_left) = finish_times(
+            &state.recent,
+            &running_jobs,
+            queued.len(),
+            PARALLEL_DOWNLOADS,
+        );
+        drop(state);
+
+        for (index, left) in running
+            .into_iter()
+            .zip(running_left)
+            .chain(queued.into_iter().zip(queued_left))
+        {
+            jobs[index].eta_seconds = left;
         }
+        SongRequestSnapshot { jobs }
     }
 
     pub fn clear_finished(&self) {
@@ -258,6 +300,8 @@ impl SongRequestQueue {
                 track,
                 requester,
                 status: RequestStatus::Queued,
+                eta_seconds: None,
+                download_started: None,
             });
             added += 1;
         }
@@ -312,6 +356,8 @@ impl SongRequestQueue {
                 track: request.track,
                 requester: request.requester,
                 status: RequestStatus::Queued,
+                eta_seconds: None,
+                download_started: None,
             });
         }
         queue.start_workers(state);
@@ -352,7 +398,7 @@ impl SongRequestQueue {
             .find(|job| matches!(job.status, RequestStatus::Queued));
         if let Some(job) = next {
             job.status = RequestStatus::Preparing;
-            return NextJob::Run(job.clone());
+            return NextJob::Run(Box::new(job.clone()));
         }
         state.workers = state.workers.saturating_sub(1);
         let rescan = state.workers == 0 && std::mem::take(&mut state.downloaded_since_idle);
@@ -393,6 +439,10 @@ impl SongRequestQueue {
         }
         runtime::ensure_ready()?;
         self.set_status(&job.id, RequestStatus::Matching);
+        let started = Instant::now();
+        if let Some(entry) = self.lock().jobs.iter_mut().find(|entry| entry.id == job.id) {
+            entry.download_started = Some(started);
+        }
         let file = runtime::download(
             &job.track.id,
             &out_dir,
@@ -406,6 +456,7 @@ impl SongRequestQueue {
                 }
             },
         )?;
+        self.lock().recent.record(started.elapsed());
         index::record(&out_dir, &job.track.id, &file);
         Ok(file)
     }

@@ -1,11 +1,12 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
+import { loadAnalysisEstimates } from '@/bridge/analysis';
 import { getPreloadedSongsMeta, loadAnalysisQueue, loadSongs, loadSongsMeta } from '@/bridge/songs';
 import { useLibraryFilter } from '@/features/menu/hooks/use-library-filter';
 import { useSearch } from '@/features/menu/hooks/use-search';
 import { useConfig } from '@/shared/config/use-config';
-import { ANALYSIS_QUEUE, SONGS, SONGS_META, MENU } from '@/shared/query-keys';
+import { ANALYSIS_ESTIMATES, ANALYSIS_QUEUE, SONGS, SONGS_META, MENU } from '@/shared/query-keys';
 import type { AnalysisQueue } from '@/types/AnalysisQueue';
 import type { LibraryMenuFilters } from '@/types/LibraryMenuFilters';
 import type { LoadSongsParams } from '@/types/LoadSongsParams';
@@ -94,6 +95,14 @@ export const useSongs = () => {
     },
   });
 };
+
+export const useAnalysisEstimates = (enabled: boolean) =>
+  useQuery({
+    queryKey: ANALYSIS_ESTIMATES,
+    queryFn: loadAnalysisEstimates,
+    enabled,
+    refetchInterval: 5000,
+  });
 
 export const useAnalysisQueue = () => {
   const queryClient = useQueryClient();

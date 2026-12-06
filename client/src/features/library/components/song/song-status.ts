@@ -1,5 +1,6 @@
 import { ANALYSIS_STATUS_STYLES } from '@/features/library/lib/analysis-status-styles';
 import { t } from '@/i18n';
+import { formatEta } from '@/shared/utils/format-eta';
 import type { QueuedStatus } from '@/types/QueuedStatus';
 import type { Song } from '@/types/Song';
 
@@ -24,10 +25,17 @@ export function formatTranscriptSource(source: Song['transcript_source']): strin
   return t('library.songStatus.aiTranscribed');
 }
 
-export function getSongStatusInfo(isAnalyzed: boolean, queueStatus?: QueuedStatus): SongStatusInfo {
+export function getSongStatusInfo(
+  isAnalyzed: boolean,
+  queueStatus?: QueuedStatus,
+  finishIn?: number,
+): SongStatusInfo {
   if (queueStatus === 'Queued') {
     return {
-      label: t('library.songStatus.queued'),
+      label:
+        finishIn === undefined
+          ? t('library.songStatus.queued')
+          : t('library.songStatus.queuedEta', { eta: formatEta(finishIn) }),
       variant: 'secondary',
       className: ANALYSIS_STATUS_STYLES.queued,
     };
@@ -36,7 +44,13 @@ export function getSongStatusInfo(isAnalyzed: boolean, queueStatus?: QueuedStatu
   if (typeof queueStatus === 'object') {
     if ('Analyzing' in queueStatus) {
       return {
-        label: t('library.songStatus.analyzing', { progress: queueStatus.Analyzing }),
+        label:
+          finishIn === undefined
+            ? t('library.songStatus.analyzing', { progress: queueStatus.Analyzing })
+            : t('library.songStatus.analyzingEta', {
+                progress: queueStatus.Analyzing,
+                eta: formatEta(finishIn),
+              }),
         variant: 'default',
         className: `${ANALYSIS_STATUS_STYLES.analysing} animate-pulse`,
         isAnalyzing: true,

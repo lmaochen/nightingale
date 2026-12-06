@@ -873,6 +873,9 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
         "load_analysis_queue" => {
             Ok(serde_json::to_value(AnalysisQueue::load()).map_err(serde_err)?)
         }
+        "analysis_estimates" => {
+            Ok(serde_json::to_value(app_core::analysis_estimates()).map_err(serde_err)?)
+        }
         "load_library_menu_items" => {
             let items: LibraryMenuItems = app_core::load_library_menu_items()
                 .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -923,6 +926,12 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
             let args: SongTargetArgs = deserialize(payload)?;
             Ok(Value::from(
                 app_core::enqueue(args.target).map_err(ApiError::internal)?,
+            ))
+        }
+        "prioritize_analysis" => {
+            let args: SongTargetArgs = deserialize(payload)?;
+            Ok(Value::from(
+                app_core::prioritize_analysis(args.target).map_err(ApiError::internal)?,
             ))
         }
         "cancel_analysis" => {

@@ -13,6 +13,7 @@ use ts_rs::TS;
 use crate::cache::{CacheDir, models_dir};
 use crate::config::AppConfig;
 use crate::error::NightingaleError;
+use crate::eta::{RecentDurations, RunningJob, finish_times};
 use crate::library_db;
 use crate::library_model::{LibraryMenuFilters, SongTarget};
 use crate::lyrics::{fetch_lrclib_lyrics, write_lyrics_file};
@@ -383,6 +384,9 @@ struct AnalyzerState {
     active: HashSet<String>,
     cancelled: HashSet<String>,
     workers: usize,
+    /// When each active job started, for finish-time estimates.
+    started: HashMap<String, Instant>,
+    recent: RecentDurations,
 }
 
 static ANALYZER: LazyLock<Mutex<AnalyzerState>> = LazyLock::new(|| {
@@ -391,8 +395,87 @@ static ANALYZER: LazyLock<Mutex<AnalyzerState>> = LazyLock::new(|| {
         active: HashSet::new(),
         cancelled: HashSet::new(),
         workers: 0,
+        started: HashMap::new(),
+        recent: RecentDurations::default(),
     })
 });
+
+/// Estimated seconds until each queued or analyzing song is ready, keyed by
+/// file hash. Songs without a basis for an estimate are left out.
+#[derive(Debug, Clone, Serialize)]
+pub struct AnalysisEstimates {
+    pub finish_in: HashMap<String, u64>,
+}
+
+pub fn analysis_estimates() -> AnalysisEstimates {
+    let persisted = AnalysisQueue::load();
+    let state = lock_unpoisoned(&ANALYZER);
+    let mut running_hashes: Vec<&String> = state.active.iter().collect();
+    running_hashes.sort();
+    let running: Vec<RunningJob> = running_hashes
+        .iter()
+        .map(|hash| RunningJob {
+            elapsed: state
+                .started
+                .get(*hash)
+                .map_or(Duration::ZERO, Instant::elapsed),
+            progress: match persisted.entries.get(*hash) {
+                Some(QueuedStatus::Analyzing(pct)) => Some(*pct as f64 / 100.0),
+                _ => None,
+            },
+        })
+        .collect();
+    let (running_left, queued_left) = finish_times(
+        &state.recent,
+        &running,
+        state.queue.len(),
+        parallel_analyses(),
+    );
+    let finish_in = running_hashes
+        .into_iter()
+        .zip(running_left)
+        .chain(state.queue.iter().zip(queued_left))
+        .filter_map(|(hash, left)| Some((hash.clone(), left?)))
+        .collect();
+    AnalysisEstimates { finish_in }
+}
+
+/// Move songs to the front of the analysis queue, queueing them if needed,
+/// so they are analyzed next. The first hash goes first. Returns how many
+/// songs were moved.
+pub fn prioritize_analysis(target: SongTarget) -> Result<usize, String> {
+    let mut hashes = resolve_target(target, library_db::iter_file_hashes_filtered_not_analyzed)?;
+    hashes.retain(|hash| !is_usdx_song(hash));
+    let mut state = lock_unpoisoned(&ANALYZER);
+    let mut moved = Vec::new();
+    let mut newly_queued = Vec::new();
+    for hash in hashes.into_iter().rev() {
+        if state.active.contains(&hash) {
+            continue;
+        }
+        let was_queued = state.queue.iter().any(|queued| queued == &hash);
+        state.queue.retain(|queued| queued != &hash);
+        state.queue.push_front(hash.clone());
+        if !was_queued {
+            newly_queued.push(hash.clone());
+        }
+        moved.push(hash);
+    }
+    let start = state
+        .queue
+        .len()
+        .min(parallel_analyses().saturating_sub(state.workers));
+    state.workers += start;
+    drop(state);
+
+    for hash in &newly_queued {
+        let _ = library_db::analysis_queue_upsert_row(hash, "queued", None, None);
+    }
+    for _ in 0..start {
+        spawn_worker();
+    }
+    Ok(moved.len())
+}
 
 /// Songs analyzed at once. The remote analyzer runs each song on its own
 /// GPU; the local analyzer is one process and takes songs one by one.
@@ -464,6 +547,12 @@ pub(crate) fn update_song_analyzed(
     let Some(mut song) = library_db::load_song_by_hash(file_hash).ok().flatten() else {
         return false;
     };
+    if is_analyzed {
+        let mut state = lock_unpoisoned(&ANALYZER);
+        if let Some(started) = state.started.get(file_hash).copied() {
+            state.recent.record(started.elapsed());
+        }
+    }
     song.is_analyzed = is_analyzed;
     song.language = language;
     song.transcript_source = transcript_source;
@@ -887,6 +976,7 @@ fn spawn_worker() {
                 match state.queue.pop_front() {
                     Some(hash) => {
                         state.active.insert(hash.clone());
+                        state.started.insert(hash.clone(), Instant::now());
                         hash
                     }
                     None => {
@@ -898,7 +988,9 @@ fn spawn_worker() {
 
             process_song(&file_hash, &cache);
 
-            lock_unpoisoned(&ANALYZER).active.remove(&file_hash);
+            let mut state = lock_unpoisoned(&ANALYZER);
+            state.active.remove(&file_hash);
+            state.started.remove(&file_hash);
         }
     });
 }

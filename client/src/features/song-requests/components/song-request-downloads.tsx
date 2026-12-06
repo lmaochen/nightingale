@@ -7,10 +7,11 @@ import {
 } from '@/bridge/song-requests';
 import { useClearFinishedSongRequests } from '@/features/song-requests/mutations/use-song-request-mutations';
 import { useSongRequestQueue } from '@/features/song-requests/queries/use-song-request-queue';
-import { statusLabel } from '@/features/song-requests/utils/status-label';
+import { allDoneIn, jobLabel, statusLabel } from '@/features/song-requests/utils/status-label';
 import { tp, useTranslation } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/utils/cn';
+import { formatEta } from '@/shared/utils/format-eta';
 
 const BAR_DELAYS_MS = [0, 180, 360, 540];
 
@@ -62,7 +63,7 @@ const DownloadRow = ({ job }: { job: SongRequestJob }) => {
         )}
         title={failed ? statusLabel(job.status, t) : undefined}
       >
-        {statusLabel(job.status, t)}
+        {jobLabel(job, t)}
       </span>
       {working && (
         <span
@@ -88,6 +89,7 @@ export const SongRequestDownloads = () => {
 
   const activeCount = visible.filter((job) => isSongRequestActive(job.status)).length;
   const hasFailed = activeCount < visible.length;
+  const doneIn = allDoneIn(visible);
 
   return (
     <section
@@ -103,6 +105,11 @@ export const SongRequestDownloads = () => {
             )}
           />
           {activeCount > 0 ? tp('songRequests.queued', activeCount) : t('songRequests.downloads')}
+          {doneIn !== null && (
+            <span className="font-normal">
+              {t('songRequests.doneIn', { eta: formatEta(doneIn) })}
+            </span>
+          )}
         </p>
         {hasFailed && (
           <Button

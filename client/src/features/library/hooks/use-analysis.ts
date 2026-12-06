@@ -6,6 +6,7 @@ import {
   cancelAnalysis,
   deleteSongCache,
   enqueue,
+  prioritizeAnalysis,
   realign,
   reanalyzeAll as reanalyzeAllSongs,
   reanalyzeForceTranscribe,
@@ -137,6 +138,7 @@ export const useAnalysis = () => {
 
     return {
       enqueueOne: wrap((fileHash: string) => enqueue(one(fileHash)), invalidateQueue),
+      prioritizeOne: wrap((fileHash: string) => prioritizeAnalysis(one(fileHash)), invalidateQueue),
       enqueueAll: wrap(() => enqueue(filtered()), invalidateQueue),
       cancelAnalysisOne: wrap((fileHash: string) => cancelAnalysis(one(fileHash)), invalidateSongs),
       cancelAnalysisAll: wrapBulk(

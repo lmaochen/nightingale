@@ -16,7 +16,7 @@ import {
   useSongRequestLookup,
 } from '@/features/song-requests/mutations/use-song-request-mutations';
 import { useSongRequestQueue } from '@/features/song-requests/queries/use-song-request-queue';
-import { statusLabel } from '@/features/song-requests/utils/status-label';
+import { jobLabel, statusLabel } from '@/features/song-requests/utils/status-label';
 import { useTranslation, tp, type TranslationKey } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
@@ -127,7 +127,7 @@ const QueueList = ({
             {isSongRequestActive(job.status) && job.status.state !== 'queued' && (
               <Loader2Icon className="mr-1 inline size-3 animate-spin motion-reduce:animate-none" />
             )}
-            {statusLabel(job.status, t)}
+            {jobLabel(job, t)}
           </span>
         </div>
       ))}

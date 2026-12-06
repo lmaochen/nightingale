@@ -75,7 +75,7 @@ SOULSEEK_START_ATTEMPTS = 6
 COOKIE_REFRESH_SECONDS = 15 * 60
 VPN_ROTATIONS = 3
 VPN_IDLE_WAIT_SECONDS = 180
-VPN_CONNECT_SECONDS = 90
+VPN_CONNECT_SECONDS = 150
 COOKIE_ACCOUNT_NAMES = {"SID", "__Secure-1PSID", "__Secure-3PSID", "SAPISID", "LOGIN_INFO"}
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -960,18 +960,45 @@ class Gluetun:
         return response.json() if response.content else {}
 
     def reconnect(self):
-        """Reconnect the VPN, which picks another server, and wait for it."""
+        """Reconnect the VPN, which picks another random server, and wait
+        until traffic leaves from a new address. A server that does not
+        connect is replaced by gluetun's own health check, so this waits
+        long enough for that, then settles for a working tunnel."""
+        before = proxy_exit_ip()
         self.call("PUT", "/vpn/status", {"status": "stopped"})
         self.call("PUT", "/vpn/status", {"status": "running"})
         deadline = time.monotonic() + VPN_CONNECT_SECONDS
         while time.monotonic() < deadline:
             time.sleep(3)
-            try:
-                if self.call("GET", "/publicip/ip").get("public_ip"):
-                    return
-            except Exception:
-                pass
-        raise RequestError("The VPN did not reconnect")
+            current = proxy_exit_ip()
+            if current and current != before:
+                return
+        if not youtube_reachable():
+            raise RequestError("The VPN did not reconnect")
+
+
+def proxied(url):
+    import requests
+
+    proxy = youtube_proxy()
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    return requests.get(url, proxies=proxies, timeout=10)
+
+
+def proxy_exit_ip():
+    """The public address YouTube traffic currently leaves from."""
+    try:
+        response = proxied("https://api.ipify.org")
+        return response.text.strip() if response.status_code == 200 else ""
+    except Exception:
+        return ""
+
+
+def youtube_reachable():
+    try:
+        return proxied("https://www.youtube.com/generate_204").status_code == 204
+    except Exception:
+        return False
 
 
 def error_causes(error):

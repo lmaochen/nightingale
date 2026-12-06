@@ -19,6 +19,7 @@ export const JELLYFIN_HEALTH = ['jellyfin-health'];
 export const NAVIDROME_HEALTH = ['navidrome-health'];
 export const PLEX_HEALTH = ['plex-health'];
 export const MIC_DEVICES = ['mic-devices'];
+export const ANALYSIS_ESTIMATES = ['analysis-estimates'];
 export const SONG_REQUEST_QUEUE = ['song-request-queue'];
 export const SONG_REQUEST_WATCHES = ['song-request-watches'];
 export const REMOTE_MICROPHONES = ['remote-microphones'];

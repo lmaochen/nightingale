@@ -3,6 +3,7 @@ mod backgrounds;
 mod cache;
 mod config;
 mod error;
+mod eta;
 mod library_db;
 mod library_menu;
 mod library_model;
@@ -28,9 +29,9 @@ mod vendor;
 mod vendor_scripts;
 
 pub use analyzer::{
-    AnalysisQueue, cancel_analysis, delete_cache, enqueue, realign, reanalyze_all,
-    reanalyze_force_transcribe, reanalyze_full, reanalyze_transcript, refresh_metadata,
-    shutdown_server,
+    AnalysisEstimates, AnalysisQueue, analysis_estimates, cancel_analysis, delete_cache, enqueue,
+    prioritize_analysis, realign, reanalyze_all, reanalyze_force_transcribe, reanalyze_full,
+    reanalyze_transcript, refresh_metadata, shutdown_server,
 };
 pub use backgrounds::{
     BackgroundSelection, CustomBackground, CustomBackgroundKind, CustomBackgroundSource,
