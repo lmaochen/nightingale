@@ -250,6 +250,7 @@ fn collect_media_paths(folder: &Path) -> Vec<(PathBuf, MediaKind)> {
     let mut paths: Vec<(PathBuf, MediaKind)> = WalkDir::new(folder)
         .follow_links(true)
         .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_file())
         .filter_map(|e| {

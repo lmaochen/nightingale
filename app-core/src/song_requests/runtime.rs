@@ -262,9 +262,16 @@ fn run_worker(
 }
 
 #[derive(Serialize)]
-struct LookupRequest<'a> {
-    query: &'a str,
-    limit: usize,
+#[serde(untagged)]
+enum WorkerRequest<'a> {
+    Lookup { query: &'a str, limit: usize },
+    Details { track_id: &'a str },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum DetailsAnswer {
+    Details { song: serde_json::Value },
 }
 
 struct LookupWorker {
@@ -300,34 +307,30 @@ impl LookupWorker {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    fn ask(&mut self, query: &str, limit: usize) -> Result<LookupResult, SongRequestError> {
+    fn ask(&mut self, request: &WorkerRequest<'_>) -> Result<String, SongRequestError> {
         let stopped = || SongRequestError::Failed("The lookup worker stopped".to_string());
-        let request = serde_json::to_string(&LookupRequest { query, limit })
+        let request = serde_json::to_string(request)
             .map_err(|e| SongRequestError::Failed(format!("Could not send the lookup: {e}")))?;
         writeln!(self.stdin, "{request}")
             .and_then(|()| self.stdin.flush())
             .map_err(|_| stopped())?;
 
-        let line = self
-            .lines
+        self.lines
             .recv_timeout(LOOKUP_TIMEOUT)
             .map_err(|e| match e {
                 mpsc::RecvTimeoutError::Timeout => {
                     SongRequestError::Failed("The lookup took too long".to_string())
                 }
                 mpsc::RecvTimeoutError::Disconnected => stopped(),
-            })?;
-        if let Ok(result) = serde_json::from_str::<LookupResult>(&line) {
-            return Ok(result);
-        }
-        let message = serde_json::from_str::<WorkerError>(&line).map_or_else(
-            |_| "unexpected answer".to_string(),
-            |e| truncate(&e.message),
-        );
-        Err(SongRequestError::Failed(format!(
-            "Lookup failed: {message}"
-        )))
+            })
     }
+}
+
+fn worker_failure(line: &str) -> String {
+    serde_json::from_str::<WorkerError>(line).map_or_else(
+        |_| "unexpected answer".to_string(),
+        |e| truncate(&e.message),
+    )
 }
 
 impl Drop for LookupWorker {
@@ -337,7 +340,8 @@ impl Drop for LookupWorker {
     }
 }
 
-pub(super) fn lookup(query: &str, limit: usize) -> Result<LookupResult, SongRequestError> {
+/// Send one request to the shared lookup worker, starting it when needed.
+fn ask_lookup_worker(request: &WorkerRequest<'_>) -> Result<String, SongRequestError> {
     let mut slot = LOOKUP_WORKER.lock().unwrap_or_else(PoisonError::into_inner);
     if slot.as_mut().is_some_and(|worker| !worker.is_running()) {
         *slot = None;
@@ -346,11 +350,35 @@ pub(super) fn lookup(query: &str, limit: usize) -> Result<LookupResult, SongRequ
         Some(worker) => worker,
         None => slot.insert(LookupWorker::start()?),
     };
-    let result = worker.ask(query, limit);
-    if result.is_err() {
+    let answer = worker.ask(request);
+    if answer.is_err() {
         *slot = None;
     }
-    result
+    answer
+}
+
+pub(super) fn lookup(query: &str, limit: usize) -> Result<LookupResult, SongRequestError> {
+    let line = ask_lookup_worker(&WorkerRequest::Lookup { query, limit })?;
+    serde_json::from_str::<LookupResult>(&line)
+        .map_err(|_| SongRequestError::Failed(format!("Lookup failed: {}", worker_failure(&line))))
+}
+
+/// Fetch the Spotify details a download needs through the warm lookup
+/// worker, so each download skips its own Spotify sign-in.
+fn track_details(track_id: &str) -> Result<String, SongRequestError> {
+    let line = ask_lookup_worker(&WorkerRequest::Details { track_id })?;
+    let Ok(DetailsAnswer::Details { song }) = serde_json::from_str::<DetailsAnswer>(&line) else {
+        return Err(SongRequestError::Failed(format!(
+            "Could not get the song details: {}",
+            worker_failure(&line)
+        )));
+    };
+    if song.get("song_id").and_then(serde_json::Value::as_str) != Some(track_id) {
+        return Err(SongRequestError::Failed(
+            "Spotify returned details for another song".to_string(),
+        ));
+    }
+    Ok(song.to_string())
 }
 
 pub(super) fn download(
@@ -359,10 +387,11 @@ pub(super) fn download(
     video: bool,
     mut on_stage: impl FnMut(DownloadStage),
 ) -> Result<String, SongRequestError> {
+    let details = track_details(track_id)?;
     let mut args: Vec<OsString> = vec![
         "download".into(),
-        "--id".into(),
-        track_id.into(),
+        "--song".into(),
+        details.into(),
         "--out-dir".into(),
         out_dir.as_os_str().to_owned(),
         "--ffmpeg".into(),

@@ -41,6 +41,7 @@ LINK_RE = re.compile(
     r"(track|album|playlist|artist)[/:]([A-Za-z0-9]{22})"
 )
 SEARCH_LIMIT = 15
+ALBUM_PAGE = 343
 MAX_VIDEO_HEIGHT = 1080
 LENGTH_SLACK_SECONDS = 45
 OFFICIAL_VIDEO_TYPE = "MUSIC_VIDEO_TYPE_OMV"
@@ -72,7 +73,7 @@ BOT_CHECK_RE = re.compile(r"confirm you(?:'|’)?re not a bot|sign in to confirm
 
 
 PROTOCOL_OUT = sys.stdout
-SEARCH_CLIENT = None
+SPOTIFY_CLIENT = None
 
 
 class RequestError(Exception):
@@ -136,14 +137,19 @@ def search_payload(item):
     )
 
 
+def spotify_client():
+    global SPOTIFY_CLIENT
+    from spotapi.song import Song as SpotifySong
+
+    if SPOTIFY_CLIENT is None:
+        SPOTIFY_CLIENT = SpotifySong()
+    return SPOTIFY_CLIENT
+
+
 def search_tracks(query):
-    global SEARCH_CLIENT
-    from spotapi.song import Song as SpotifySearch
     from SpotipyFree.Formatter import SpotifyFormatter
 
-    if SEARCH_CLIENT is None:
-        SEARCH_CLIENT = SpotifySearch()
-    raw = SEARCH_CLIENT.query_songs(query, limit=SEARCH_LIMIT)
+    raw = spotify_client().query_songs(query, limit=SEARCH_LIMIT)
     items = raw["data"]["searchV2"]["tracksV2"]["items"]
     tracks = []
     for item in items:
@@ -155,6 +161,93 @@ def search_tracks(query):
         if payload:
             tracks.append(payload)
     return tracks
+
+
+def artist_entries(items):
+    entries = []
+    for item in items or []:
+        name = str(((item or {}).get("profile") or {}).get("name") or "").strip()
+        if name:
+            entries.append((name, str(item.get("uri") or "").rsplit(":", 1)[-1] or None))
+    return entries
+
+
+def release_date(album):
+    date = album.get("date") or {}
+    iso = str(date.get("isoString") or "")
+    length = {"YEAR": 4, "MONTH": 7}.get(date.get("precision"), 10)
+    return iso[:length] or str(date.get("year") or "")
+
+
+def album_disc(client, album_id, track_uri):
+    from spotapi.album import PublicAlbum
+
+    album_client = PublicAlbum(album_id)
+    album_client.base = client.base
+    album = None
+    offset = 0
+    while True:
+        page = album_client.get_album_info(limit=ALBUM_PAGE, offset=offset)["data"]["albumUnion"]
+        album = album or page
+        items = page["tracksV2"]["items"]
+        for item in items:
+            track = item.get("track") or {}
+            linked = ((track.get("relinkingInformation") or {}).get("linkedTrack") or {}).get("uri")
+            if track_uri in (track.get("uri"), linked):
+                return album, int(track.get("discNumber") or 1)
+        offset += ALBUM_PAGE
+        if not items or offset >= int(page["tracksV2"].get("totalCount") or 0):
+            return album, 1
+
+
+def track_details(track_id):
+    if not TRACK_ID_RE.match(track_id):
+        raise RequestError("Invalid track id")
+    client = spotify_client()
+    track = client.get_track_info(track_id)["data"]["trackUnion"]
+    duration_ms = int(((track or {}).get("duration") or {}).get("totalMilliseconds") or 0)
+    name = str((track or {}).get("name") or "").strip()
+    if duration_ms <= 0 or not name:
+        raise RequestError("This track is no longer on Spotify")
+
+    artists = artist_entries(track["firstArtist"]["items"] + track["otherArtists"]["items"])
+    if not artists:
+        raise RequestError("This track has no artist on Spotify")
+    album_id = track["albumOfTrack"]["id"]
+    album, disc_number = album_disc(client, album_id, track["uri"])
+    album_artists = artist_entries((album.get("artists") or {}).get("items"))
+    covers = (album.get("coverArt") or {}).get("sources") or []
+    copyrights = (album.get("copyright") or {}).get("items") or []
+    date = release_date(album)
+    return {
+        "name": name,
+        "artists": [artist for artist, _ in artists],
+        "artist": artists[0][0],
+        "genres": [],
+        "disc_number": disc_number,
+        "disc_count": int((album.get("discs") or {}).get("totalCount") or 1),
+        "album_name": album["name"],
+        "album_artist": (album_artists or artists)[0][0],
+        "duration": duration_ms // 1000,
+        "year": int(date[:4]) if date[:4].isdigit() else 0,
+        "date": date,
+        "track_number": int(track.get("trackNumber") or 1),
+        "tracks_count": int(album["tracksV2"].get("totalCount") or 0),
+        "song_id": track_id,
+        "explicit": (track.get("contentRating") or {}).get("label") == "EXPLICIT",
+        "publisher": str(album.get("label") or ""),
+        "url": f"https://open.spotify.com/track/{track_id}",
+        "isrc": None,
+        "cover_url": (
+            max(covers, key=lambda c: (c.get("width") or 0) * (c.get("height") or 0))["url"]
+            if covers
+            else None
+        ),
+        "copyright_text": copyrights[0].get("text") if copyrights else None,
+        "album_id": album_id,
+        "artist_id": artists[0][1],
+        "album_type": str(album.get("type") or "").lower() or None,
+    }
 
 
 def lookup(query, limit):
@@ -173,7 +266,7 @@ def lookup(query, limit):
     url = f"https://open.spotify.com/{kind}/{entity_id}"
 
     if kind == "track":
-        payload = song_payload(Song.from_url(url))
+        payload = song_payload(Song.from_dict(track_details(entity_id)))
         tracks = [payload] if payload else []
         return {"kind": "track", "title": None, "total": len(tracks), "tracks": tracks}
 
@@ -676,10 +769,11 @@ def youtube_problem(error, cookies):
     return "YouTube blocked the download from this server; add YouTube cookies to allow it"
 
 
-def download(track_id, out_dir, ffmpeg, video, cookies):
+def download(details, out_dir, ffmpeg, video, cookies):
     from spotdl.types.song import Song
 
-    if not TRACK_ID_RE.match(track_id):
+    song = Song.from_dict(json.loads(details))
+    if not TRACK_ID_RE.match(song.song_id):
         raise RequestError("Invalid track id")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -697,7 +791,6 @@ def download(track_id, out_dir, ffmpeg, video, cookies):
         },
     )
     emit({"event": "stage", "stage": "matching"})
-    song = Song.from_url(f"https://open.spotify.com/track/{track_id}")
 
     path = None
     youtube_error = None
@@ -735,6 +828,9 @@ def serve(ffmpeg):
             continue
         try:
             request = json.loads(line)
+            if "track_id" in request:
+                emit({"event": "details", "song": track_details(str(request["track_id"]))})
+                continue
             query = str(request["query"]).strip()
             emit(lookup(query, max(1, int(request["limit"]))))
         except Exception as error:
@@ -755,7 +851,7 @@ def main():
     serve_cmd.add_argument("--ffmpeg", required=True)
 
     download_cmd = commands.add_parser("download")
-    download_cmd.add_argument("--id", required=True)
+    download_cmd.add_argument("--song", required=True)
     download_cmd.add_argument("--out-dir", required=True)
     download_cmd.add_argument("--ffmpeg", required=True)
     download_cmd.add_argument("--video", action="store_true")
@@ -767,7 +863,7 @@ def main():
             serve(args.ffmpeg)
         else:
             name = download(
-                args.id, args.out_dir, args.ffmpeg, args.video, args.cookies
+                args.song, args.out_dir, args.ffmpeg, args.video, args.cookies
             )
             emit({"event": "done", "file": name})
     except Exception as error:
