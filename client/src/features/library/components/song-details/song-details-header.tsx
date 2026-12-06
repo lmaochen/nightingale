@@ -10,6 +10,7 @@ import type { Song } from '@/types/Song';
 import { AlbumArt } from '../song/album-art';
 import { LanguageBadge, NgeBadge, isDisplayableLanguage } from '../song/language-badge';
 import { StatusBadge } from '../song/status-badge';
+import { TimingBadge } from '../song/timing-badge';
 
 type SongDetailsHeaderProps = {
   song: Song;
@@ -63,6 +64,7 @@ export const SongDetailsHeader = ({
         <>
           <span aria-hidden="true">·</span>
           <LanguageBadge language={song.language} />
+          <TimingBadge song={song} />
         </>
       ) : null}
       {song.path.toLowerCase().endsWith('.nge') ? (

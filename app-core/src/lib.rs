@@ -116,6 +116,8 @@ pub fn startup() -> Result<(), String> {
         tracing::warn!("Failed to migrate legacy Jellyfin paths: {e}");
     }
 
+    std::thread::spawn(analyzer::backfill_timing_confidence);
+
     if let Err(e) = refresh_analyzer_scripts_if_ready() {
         tracing::warn!("Failed to refresh analyzer scripts: {e}");
     }

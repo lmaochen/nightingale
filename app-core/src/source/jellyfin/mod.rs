@@ -374,6 +374,7 @@ impl JellyfinSource {
                 cover_tag,
             },
             no_stems: false,
+            timing_confidence: None,
         })
     }
 

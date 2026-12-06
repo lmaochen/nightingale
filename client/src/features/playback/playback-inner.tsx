@@ -160,6 +160,7 @@ function PlaybackLayout({
     queuePlayback,
     players ?? [],
     booth,
+    resultBreakdown,
     resultBreakdown ? performance.breakdownFor : noBreakdown,
   );
 
@@ -357,6 +358,7 @@ function PlaybackLayout({
         exitLabel={t(playbackExitLabelKey(status))}
         autoContinue={config?.auto_continue_queue === true}
         onAutoContinueChange={(next) => persistConfig({ auto_continue_queue: next })}
+        autoExit={result.autoExit}
         onBack={result.onBack}
         onNext={result.onNext}
       />

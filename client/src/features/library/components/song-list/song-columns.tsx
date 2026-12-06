@@ -11,6 +11,7 @@ import { AlbumArt } from '../song/album-art';
 import { LanguageBadge, NgeBadge } from '../song/language-badge';
 import { SongQuickActions } from '../song/song-quick-actions';
 import { StatusBadge } from '../song/status-badge';
+import { TimingBadge } from '../song/timing-badge';
 import type { SongListActions } from './types';
 
 export type SongColumn = {
@@ -55,6 +56,7 @@ export const SONG_COLUMNS: SongColumn[] = [
         <div className="flex h-5 min-w-0 items-center gap-2">
           <span className="min-w-0 truncate leading-5">{song.title}</span>
           <LanguageBadge language={song.language} />
+          <TimingBadge song={song} />
           <NgeBadge song={song} />
         </div>
         {bestScore === undefined ? null : <Stars score={bestScore} size="sm" className="mt-0.5" />}

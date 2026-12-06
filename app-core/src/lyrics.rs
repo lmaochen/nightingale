@@ -489,6 +489,7 @@ pub fn apply_timed_lyrics(file_hash: &str, lrc_text: &str) -> Result<(), String>
     updated.tempo = 1.0;
     updated.key_offset = 0;
     updated.no_stems = no_stems;
+    updated.timing_confidence = None;
     library_db::update_song_fields(file_hash, &updated).map_err(|e| e.to_string())?;
 
     Ok(())

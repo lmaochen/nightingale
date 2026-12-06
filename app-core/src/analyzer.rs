@@ -18,7 +18,10 @@ use crate::library_db;
 use crate::library_model::{LibraryMenuFilters, SongTarget};
 use crate::lyrics::{fetch_lrclib_lyrics, write_lyrics_file};
 use crate::remote_analyzer::{RemoteAnalyzer, RemoteJob, RemoteOutcome};
-use crate::song::{Song, SongOrigin, TranscriptSource, compute_file_hash, read_transcript_meta};
+use crate::song::{
+    Song, SongOrigin, TranscriptSource, compute_file_hash, read_transcript_meta,
+    try_read_transcript_meta,
+};
 use crate::source::{MediaSource, active_source};
 
 // ─── Analysis queue (persisted to disk) ──────────────────────────────
@@ -563,15 +566,43 @@ pub(crate) fn update_song_analyzed(
         }
         // LRC-provided songs without stem separation are flagged in the
         // transcript; mirror that onto the song so playback hides the guide.
-        song.no_stems = read_transcript_meta(&CacheDir::new(), file_hash).no_stems;
+        let meta = read_transcript_meta(&CacheDir::new(), file_hash);
+        song.no_stems = meta.no_stems;
+        song.timing_confidence = meta.timing_confidence;
     } else {
         song.key = None;
         song.override_key = None;
         song.tempo = 1.0;
         song.key_offset = 0;
         song.no_stems = false;
+        song.timing_confidence = None;
     }
     library_db::update_song_fields(file_hash, &song).is_ok()
+}
+
+/// Songs analyzed before timing confidence was recorded get it from their
+/// existing transcript, so they need no re-analysis.
+pub(crate) fn backfill_timing_confidence() {
+    let Ok(songs) = library_db::load_all_songs() else {
+        return;
+    };
+    let cache = CacheDir::new();
+
+    for mut song in songs {
+        if !song.is_analyzed || song.timing_confidence.is_some() {
+            continue;
+        }
+        let Some(confidence) = try_read_transcript_meta(&cache, &song.file_hash)
+            .and_then(|meta| meta.timing_confidence)
+        else {
+            continue;
+        };
+
+        song.timing_confidence = Some(confidence);
+        if let Err(e) = library_db::update_song_fields(&song.file_hash, &song) {
+            warn!("[analyzer] Could not record timing confidence: {e}");
+        }
+    }
 }
 
 // ─── Public API ──────────────────────────────────────────────────────

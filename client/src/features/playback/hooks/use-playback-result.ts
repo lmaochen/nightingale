@@ -80,6 +80,8 @@ export type PlaybackResult = {
   nextPending: boolean;
   onBack: () => void;
   onNext?: (players?: readonly PlaybackPlayer[]) => void;
+  /** The results hand the screen back on their own instead of waiting for input. */
+  autoExit: boolean;
 };
 
 export function usePlaybackResult(
@@ -87,6 +89,7 @@ export function usePlaybackResult(
   queuePlayback: boolean,
   players: readonly PlaybackPlayer[],
   booth: boolean,
+  boothResult: boolean,
   breakdownFor: BreakdownFor,
 ): PlaybackResult {
   const fileHash = song.file_hash;
@@ -117,13 +120,6 @@ export function usePlaybackResult(
     finishHandledRef.current = true;
     clearSkipOutroPending();
 
-    // The booth announces the next singer itself, so a song it started hands
-    // the screen straight back instead of stopping on a results dialog.
-    if (booth) {
-      handleExit();
-      return;
-    }
-
     const finalResults = buildFinalResults({
       multiplayer,
       players: micPlayersRef.current,
@@ -131,8 +127,24 @@ export function usePlaybackResult(
       soloScore: scoreRef.current,
       breakdownFor: breakdownForRef.current,
     });
-    const shouldShowResult =
-      multiplayer || queuePlayback || finalResults.some((result) => result.score > 0);
+    const scored = finalResults.some((result) => result.score > 0);
+    const showResults = () => {
+      setResults(finalResults.toSorted((left, right) => right.score - left.score));
+      setShowResult(true);
+    };
+
+    // The booth announces the next singer itself, so a song it started hands
+    // the screen back: straight away, or after a short look at the results.
+    if (booth) {
+      if (boothResult && scored) {
+        showResults();
+      } else {
+        handleExit();
+      }
+      return;
+    }
+
+    const shouldShowResult = multiplayer || queuePlayback || scored;
 
     if (!shouldShowResult) {
       handleExit();
@@ -156,11 +168,11 @@ export function usePlaybackResult(
           }),
         );
       }
-      setResults(finalResults.toSorted((left, right) => right.score - left.score));
-      setShowResult(true);
+      showResults();
     })();
   }, [
     booth,
+    boothResult,
     breakdownForRef,
     clearSkipOutroPending,
     fileHash,
@@ -199,7 +211,7 @@ export function usePlaybackResult(
     (nextPlayers: readonly PlaybackPlayer[] = players) => playNext([...nextPlayers]),
     [playNext, players],
   );
-  const hasNext = queuePlayback && entries.length > 0;
+  const hasNext = !booth && queuePlayback && entries.length > 0;
 
   return {
     open: showResult,
@@ -208,5 +220,6 @@ export function usePlaybackResult(
     nextPending: isPreparing,
     onBack,
     onNext: hasNext ? onNext : undefined,
+    autoExit: booth,
   };
 }

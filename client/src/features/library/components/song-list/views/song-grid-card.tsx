@@ -9,6 +9,7 @@ import { AlbumArt } from '../../song/album-art';
 import { LanguageBadge, NgeBadge } from '../../song/language-badge';
 import { SongQuickActions } from '../../song/song-quick-actions';
 import { StatusBadge } from '../../song/status-badge';
+import { TimingBadge } from '../../song/timing-badge';
 import type { SongItemProps, SongListActions } from '../types';
 
 type SongGridCardProps = {
@@ -68,6 +69,7 @@ export const SongGridCard = memo(
             </span>
             <div className="flex items-center gap-1">
               <LanguageBadge language={song.language} />
+              <TimingBadge song={song} />
               <NgeBadge song={song} />
               <StatusBadge song={song} queueStatus={queueStatus} />
             </div>

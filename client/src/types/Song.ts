@@ -28,4 +28,9 @@ export type Song = {
    * hidden. Defaults to `false` for stem-separated songs.
    */
   no_stems: boolean;
+  /**
+   * Mean aligner confidence (0.0..=1.0) over the transcript's word timings.
+   * `None` when the transcript carries no per-word confidence.
+   */
+  timing_confidence: number | null;
 };

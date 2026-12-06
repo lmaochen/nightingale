@@ -270,6 +270,7 @@ export const songSchema: z.ZodType<Song> = z.object({
   usdx: usdxBundleSchema.nullable(),
   origin: songOriginSchema,
   no_stems: z.boolean(),
+  timing_confidence: z.number().nullable(),
 });
 
 export const webBootstrapSchema = z.object({

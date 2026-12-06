@@ -37,6 +37,7 @@ import type { Song } from '@/types/Song';
 
 const TOP_LIMIT = 5;
 const AUTO_CONTINUE_SECONDS = 5;
+const AUTO_EXIT_SECONDS = 12;
 const RING = 'ring-2 ring-primary';
 const NO_FOCUS_RING = 'focus-visible:ring-0 focus-visible:border-transparent';
 const EMPTY_RESULT: PlaybackPlayerResult = {
@@ -56,6 +57,7 @@ type Props = {
   exitLabel: string;
   autoContinue: boolean;
   onAutoContinueChange: (next: boolean) => void;
+  autoExit: boolean;
   onBack: () => void;
   onNext?: (players?: readonly PlaybackPlayer[]) => void;
 };
@@ -346,8 +348,20 @@ function AutoContinueToggle({
   );
 }
 
-function AutoContinueCountdown({ onElapsed }: { onElapsed: () => void }) {
-  const [secondsLeft, setSecondsLeft] = useState(AUTO_CONTINUE_SECONDS);
+type CountdownLabelKey =
+  | 'playback.dialogs.result.autoContinueIn'
+  | 'playback.dialogs.result.backToPartyIn';
+
+function Countdown({
+  seconds,
+  labelKey,
+  onElapsed,
+}: {
+  seconds: number;
+  labelKey: CountdownLabelKey;
+  onElapsed: () => void;
+}) {
+  const [secondsLeft, setSecondsLeft] = useState(seconds);
   const onElapsedRef = useLatestRef(onElapsed);
   const firedRef = useRef(false);
 
@@ -367,8 +381,23 @@ function AutoContinueCountdown({ onElapsed }: { onElapsed: () => void }) {
 
   return (
     <span className="font-medium text-primary tabular-nums" aria-live="polite">
-      {t('playback.dialogs.result.autoContinueIn', { count: secondsLeft })}
+      {t(labelKey, { count: secondsLeft })}
     </span>
+  );
+}
+
+function AutoExitNotice({ show, onElapsed }: { show: boolean; onElapsed: () => void }) {
+  if (!show) {
+    return null;
+  }
+  return (
+    <p className="text-center text-sm">
+      <Countdown
+        seconds={AUTO_EXIT_SECONDS}
+        labelKey="playback.dialogs.result.backToPartyIn"
+        onElapsed={onElapsed}
+      />
+    </p>
   );
 }
 
@@ -508,7 +537,13 @@ function ResultActions({
         disabled={nextPending}
         focused={open && focusedIndex === autoContinueIndex}
         counter={
-          counting && !autoContinueFired ? <AutoContinueCountdown onElapsed={advanced} /> : null
+          counting && !autoContinueFired ? (
+            <Countdown
+              seconds={AUTO_CONTINUE_SECONDS}
+              labelKey="playback.dialogs.result.autoContinueIn"
+              onElapsed={advanced}
+            />
+          ) : null
         }
         onToggle={onAutoContinueChange}
       />
@@ -532,6 +567,7 @@ export const ResultDialog = ({
   exitLabel,
   autoContinue,
   onAutoContinueChange,
+  autoExit,
   onBack,
   onNext,
 }: Props) => {
@@ -572,6 +608,7 @@ export const ResultDialog = ({
             onBack={onBack}
             onNext={onNext}
           />
+          <AutoExitNotice show={open && autoExit} onElapsed={onBack} />
         </div>
       </DialogContent>
     </Dialog>

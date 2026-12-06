@@ -123,6 +123,10 @@ pub struct Song {
     /// hidden. Defaults to `false` for stem-separated songs.
     #[serde(default)]
     pub no_stems: bool,
+    /// Mean aligner confidence (0.0..=1.0) over the transcript's word timings.
+    /// `None` when the transcript carries no per-word confidence.
+    #[serde(default)]
+    pub timing_confidence: Option<f64>,
 }
 
 fn default_tempo() -> f64 {
@@ -136,6 +140,7 @@ pub(crate) struct TranscriptMetaInfo {
     pub key: Option<String>,
     pub tempo: f64,
     pub no_stems: bool,
+    pub timing_confidence: Option<f64>,
 }
 
 /// File-derived fields -- everything `Song::from_path` reads straight from
@@ -275,7 +280,7 @@ pub(crate) fn build_song(
     let file_hash = compute_file_hash(path)?;
 
     let is_analyzed = cache.transcript_exists(&file_hash);
-    let (transcript_source, language, key, tempo, no_stems) = if is_analyzed {
+    let (transcript_source, language, key, tempo, no_stems, timing_confidence) = if is_analyzed {
         let meta = read_transcript_meta(cache, &file_hash);
         (
             Some(meta.source),
@@ -283,9 +288,10 @@ pub(crate) fn build_song(
             meta.key,
             meta.tempo,
             meta.no_stems,
+            meta.timing_confidence,
         )
     } else {
-        (None, None, None, default_tempo(), false)
+        (None, None, None, default_tempo(), false, None)
     };
 
     let FileDerivedFields {
@@ -317,6 +323,7 @@ pub(crate) fn build_song(
         usdx: None,
         origin: SongOrigin::LocalFile,
         no_stems,
+        timing_confidence,
     })
 }
 
@@ -430,6 +437,7 @@ pub(crate) fn build_nge_song(path: &Path, cache: &CacheDir) -> Result<Song, Nigh
         usdx: None,
         origin: SongOrigin::LocalFile,
         no_stems: meta.no_stems,
+        timing_confidence: None,
     })
 }
 
@@ -456,6 +464,7 @@ pub(crate) fn read_transcript_meta(cache: &CacheDir, hash: &str) -> TranscriptMe
         key: None,
         tempo: default_tempo(),
         no_stems: false,
+        timing_confidence: None,
     })
 }
 
@@ -474,6 +483,8 @@ pub(crate) fn try_read_transcript_meta(cache: &CacheDir, hash: &str) -> Option<T
         tempo: f64,
         #[serde(default)]
         no_stems: bool,
+        #[serde(default)]
+        segments: serde_json::Value,
     }
     let data = std::fs::read_to_string(cache.transcript_path(hash)).ok()?;
     let parsed = serde_json::from_str::<TranscriptMeta>(&data).ok()?;
@@ -489,7 +500,34 @@ pub(crate) fn try_read_transcript_meta(cache: &CacheDir, hash: &str) -> Option<T
         key: parsed.key,
         tempo: parsed.tempo,
         no_stems: parsed.no_stems,
+        timing_confidence: timing_confidence(source, &parsed.segments),
     })
+}
+
+/// Aligner confidence only describes timings the aligner produced, so authored
+/// timings (UltraStar, LRC) report none. A word the aligner could not place
+/// counts as zero.
+fn timing_confidence(source: TranscriptSource, segments: &serde_json::Value) -> Option<f64> {
+    if !matches!(
+        source,
+        TranscriptSource::Lyrics | TranscriptSource::Generated
+    ) {
+        return None;
+    }
+
+    let scores: Vec<Option<f64>> = segments
+        .as_array()?
+        .iter()
+        .filter_map(|segment| segment.get("words")?.as_array())
+        .flatten()
+        .map(|word| word.get("score").and_then(serde_json::Value::as_f64))
+        .collect();
+    if scores.iter().all(Option::is_none) {
+        return None;
+    }
+
+    let total: f64 = scores.iter().flatten().sum();
+    Some((total / scores.len() as f64).clamp(0.0, 1.0))
 }
 
 type MediaMetadata = (String, String, String, String, f64, Option<Vec<u8>>);
