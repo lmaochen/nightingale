@@ -75,7 +75,7 @@ UPLOAD_KINDS = ("input", "cache")
 
 
 @app.function(
-    gpu="L4",
+    gpu="A10",
     cpu=4,
     memory=16384,
     timeout=3600,

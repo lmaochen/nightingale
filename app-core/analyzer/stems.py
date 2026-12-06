@@ -125,6 +125,7 @@ def separate_stems_uvr(audio_path: str, work_dir: str, models_dir: str) -> tuple
         separator = Separator(
             model_file_dir=models_dir,
             output_dir=work_dir,
+            use_autocast=torch.cuda.is_available(),
         )
         held.append(separator)
         separator.load_model(KARAOKE_MODEL)
