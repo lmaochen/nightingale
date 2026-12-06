@@ -65,6 +65,7 @@ SOULSEEK_QUEUE_SECONDS = 120
 SOULSEEK_TRANSFER_SECONDS = 300
 SOULSEEK_LENGTH_SLACK_SECONDS = 7
 SOULSEEK_MP3_BITRATE = 320
+SOULSEEK_MAX_BYTES = 250 * 1024 * 1024
 BOT_CHECK_RE = re.compile(r"confirm you(?:'|’)?re not a bot|sign in to confirm", re.IGNORECASE)
 
 
@@ -448,9 +449,11 @@ class Slskd:
                 if waited > SOULSEEK_TRANSFER_SECONDS:
                     raise RequestError("The Soulseek transfer took too long")
                 time.sleep(2)
-            files = [f for f in folder.glob("*") if f.is_file()] if folder.is_dir() else []
-            if len(files) != 1:
+            files = list(folder.iterdir()) if folder.is_dir() else []
+            if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
                 raise RequestError("The Soulseek download is missing")
+            if files[0].stat().st_size > SOULSEEK_MAX_BYTES:
+                raise RequestError("The Soulseek download is too large")
             return files[0], folder
         except Exception:
             self.cancel(username, transfer.get("id"))
@@ -476,13 +479,12 @@ def remote_name(remote):
 
 
 def soulseek_format(file):
-    extension = (file.get("extension") or "").lower().lstrip(".")
-    if not extension:
-        extension = Path(remote_name(file.get("filename", ""))).suffix.lower().lstrip(".")
-    if extension == "flac":
-        return 1
-    if extension == "mp3" and (file.get("bitRate") or 0) >= SOULSEEK_MP3_BITRATE:
-        return 0
+    """The accepted format named by the file name itself, or None."""
+    extension = Path(remote_name(str(file.get("filename") or ""))).suffix.lower()
+    if extension == ".flac":
+        return "flac"
+    if extension == ".mp3" and (file.get("bitRate") or 0) >= SOULSEEK_MP3_BITRATE:
+        return "mp3"
     return None
 
 
@@ -501,8 +503,10 @@ def soulseek_candidates(responses, song):
         for file in response.get("files") or []:
             remote = str(file.get("filename") or "")
             size = file.get("size")
-            preference = soulseek_format(file)
-            if not remote or not isinstance(size, int) or preference is None:
+            audio_format = soulseek_format(file)
+            if not remote or audio_format is None:
+                continue
+            if not isinstance(size, int) or not 0 < size <= SOULSEEK_MAX_BYTES:
                 continue
             name = remote_name(remote).lower()
             versions = {w.lower() for w in OTHER_VERSION_RE.findall(name)}
@@ -522,7 +526,7 @@ def soulseek_candidates(responses, song):
                 (
                     (
                         not response.get("hasFreeUploadSlot"),
-                        preference,
+                        audio_format != "mp3",
                         not isinstance(length, (int, float)),
                         response.get("queueLength") or 0,
                         -(response.get("uploadSpeed") or 0),
@@ -530,6 +534,7 @@ def soulseek_candidates(responses, song):
                     response["username"],
                     remote,
                     size,
+                    audio_format,
                 )
             )
 
@@ -547,7 +552,7 @@ def tag_audio(ffmpeg, source, target, song):
         "-i",
         str(source),
         "-map",
-        "0:a",
+        "0:a:0",
         "-map",
         "0:v?",
         "-c",
@@ -565,6 +570,22 @@ def tag_audio(ffmpeg, source, target, song):
         raise RequestError("Could not tag the Soulseek download")
 
 
+def verify_audio(path, audio_format, song):
+    from mutagen.flac import FLAC
+    from mutagen.mp3 import MP3
+
+    try:
+        audio = FLAC(path) if audio_format == "flac" else MP3(path)
+    except Exception:
+        raise RequestError(f"The Soulseek download is not {audio_format.upper()} audio")
+    info = audio.info
+    if audio_format == "mp3" and info.bitrate < SOULSEEK_MP3_BITRATE * 1000:
+        raise RequestError("The Soulseek download is below 320 kbps")
+    duration = float(song.duration) if song.duration else None
+    if duration and abs(info.length - duration) > SOULSEEK_LENGTH_SLACK_SECONDS:
+        raise RequestError("The Soulseek download has the wrong length")
+
+
 def download_soulseek(slskd, song, out_dir, ffmpeg):
     emit({"event": "stage", "stage": "matching"})
     artist = song.artists[0] if song.artists else ""
@@ -576,17 +597,21 @@ def download_soulseek(slskd, song, out_dir, ffmpeg):
     emit({"event": "stage", "stage": "downloading"})
     stem = safe_name(f"{', '.join(song.artists)} - {song.name}", "Untitled")
     last_error = None
-    for username, remote, size in candidates:
+    for username, remote, size, audio_format in candidates:
         try:
             source, folder = slskd.fetch(username, remote, size)
         except RequestError as error:
             last_error = error
             continue
-        target = out_dir / f"{stem}{source.suffix.lower()}"
-        staging = out_dir / f".{stem}.soulseek{source.suffix.lower()}"
+        target = out_dir / f"{stem}.{audio_format}"
+        staging = out_dir / f".{stem}.soulseek.{audio_format}"
         try:
             tag_audio(ffmpeg, source, staging, song)
+            verify_audio(staging, audio_format, song)
             staging.replace(target)
+        except RequestError as error:
+            last_error = error
+            continue
         finally:
             staging.unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)
