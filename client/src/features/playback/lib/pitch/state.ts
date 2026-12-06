@@ -1,11 +1,4 @@
-import {
-  PITCH_BUFFER_SIZE,
-  PITCH_WINDOW_SAMPLES,
-  PUSH_INTERVAL_SEC,
-  SEMITONE_TOLERANCE,
-  SMOOTHING,
-} from './constants';
-import { createPitchDetector, detectPitchFromSamples } from './detect';
+import { PITCH_BUFFER_SIZE, PUSH_INTERVAL_SEC, SEMITONE_TOLERANCE, SMOOTHING } from './constants';
 
 export type ReferencePitchTrack = {
   pitches: (number | null)[];
@@ -53,15 +46,6 @@ function snapToRefOctave(refSemi: number, userSemi: number): number {
   const d = userSemi - refSemi;
   const octaveOffset = Math.round(d / 12) * 12;
   return userSemi - octaveOffset;
-}
-
-function median(values: readonly number[]): number | null {
-  if (values.length === 0) {
-    return null;
-  }
-  const sorted = values.toSorted((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 export class PitchStateBuffer {
@@ -213,51 +197,4 @@ export class PitchScoring {
   score(): number {
     return Math.round(Math.min(1000, Math.max(0, (this.earned / this.totalSingable) * 1000)));
   }
-}
-
-export function analyzeReferencePitches(vocals: AudioBuffer): ReferencePitchTrack {
-  const sr = vocals.sampleRate;
-  const ch = vocals.numberOfChannels > 0 ? vocals.getChannelData(0) : null;
-  const hop = PITCH_WINDOW_SAMPLES / 2;
-  const intervalSec = hop / sr;
-  if (ch === null) {
-    return { pitches: [], intervalSec, singableTime: 0, octaveAnchorSemitone: null };
-  }
-
-  const detector = createPitchDetector();
-  const window = new Float32Array(PITCH_WINDOW_SAMPLES);
-  const pitches: (number | null)[] = [];
-  const semitones: number[] = [];
-  let singableTime = 0;
-
-  for (let offset = 0; offset + PITCH_WINDOW_SAMPLES <= ch.length; offset += hop) {
-    window.set(ch.subarray(offset, offset + PITCH_WINDOW_SAMPLES));
-    const pitch = detectPitchFromSamples(detector, window, sr);
-    pitches.push(pitch);
-    if (pitch !== null) {
-      semitones.push(freqToSemitone(pitch));
-      singableTime += intervalSec;
-    }
-  }
-
-  return { pitches, intervalSec, singableTime, octaveAnchorSemitone: median(semitones) };
-}
-
-export function sampleVocalsWindow(
-  vocals: AudioBuffer | null,
-  timeSec: number,
-  out: Float32Array,
-  latencyCompensationSec: number,
-): boolean {
-  if (!vocals || out.length !== PITCH_WINDOW_SAMPLES) {
-    return false;
-  }
-  const sr = vocals.sampleRate;
-  const start = Math.floor(Math.max(0, timeSec - latencyCompensationSec) * sr);
-  const ch = vocals.numberOfChannels > 0 ? vocals.getChannelData(0) : null;
-  if (!ch || start + out.length > ch.length) {
-    return false;
-  }
-  out.set(ch.subarray(start, start + out.length));
-  return true;
 }

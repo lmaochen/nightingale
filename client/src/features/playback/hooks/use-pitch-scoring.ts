@@ -5,16 +5,13 @@ import {
   DEFAULT_MIC_LATENCY_COMPENSATION_SEC,
   MAX_MIC_LATENCY_COMPENSATION_SEC,
   MIN_MIC_LATENCY_COMPENSATION_SEC,
-  PITCH_WINDOW_SAMPLES,
 } from '@/features/playback/lib/pitch/constants';
-import { createPitchDetector, detectPitchFromSamples } from '@/features/playback/lib/pitch/detect';
+import { analyzeReferencePitches, referencePitchAt } from '@/features/playback/lib/pitch/reference';
 import type { PitchSeries, ReferencePitchTrack } from '@/features/playback/lib/pitch/state';
 import {
-  analyzeReferencePitches,
   PitchScoring,
   PitchStateBuffer,
   pitchSimilarity,
-  sampleVocalsWindow,
 } from '@/features/playback/lib/pitch/state';
 import { useLatestRef } from '@/shared/hooks/use-latest-ref';
 
@@ -30,8 +27,6 @@ export function usePitchScoring(
   micPitch: number | null,
   latencyCompensationSec = DEFAULT_MIC_LATENCY_COMPENSATION_SEC,
 ) {
-  const refDetector = useRef(createPitchDetector());
-  const scratchRef = useRef(new Float32Array(PITCH_WINDOW_SAMPLES));
   const bufferRef = useRef(new PitchStateBuffer());
   const scoringRef = useRef(new PitchScoring(1));
   const referenceTrackRef = useRef<ReferencePitchTrack | null>(null);
@@ -76,14 +71,10 @@ export function usePitchScoring(
     }
 
     const run = (t: number) => {
-      const reference = getReferenceBuffer();
       const track = referenceTrackRef.current;
       const mp = micPitchRef.current;
       const referenceTime = Math.max(0, t - latencyRef.current);
-      const refHz =
-        reference && sampleVocalsWindow(reference, t, scratchRef.current, latencyRef.current)
-          ? detectPitchFromSamples(refDetector.current, scratchRef.current, reference.sampleRate)
-          : null;
+      const refHz = track ? referencePitchAt(track, referenceTime) : null;
       const sim = refHz !== null && mp !== null ? pitchSimilarity(refHz, mp) : 0;
 
       bufferRef.current.tryPush(refHz, mp, sim, t);
@@ -98,7 +89,7 @@ export function usePitchScoring(
     };
 
     return subscribe(run);
-  }, [getReferenceBuffer, isReady, latencyRef, micPitchRef, subscribe]);
+  }, [isReady, latencyRef, micPitchRef, subscribe]);
 
   return { series, score };
 }

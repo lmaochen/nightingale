@@ -8,7 +8,7 @@ import {
   PITCH_WINDOW_SAMPLES,
 } from './constants';
 
-function rms(samples: ArrayLike<number>): number {
+export function rms(samples: ArrayLike<number>): number {
   if (samples.length === 0) {
     return 0;
   }
