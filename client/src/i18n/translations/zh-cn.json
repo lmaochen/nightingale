@@ -850,7 +850,6 @@
   "party.guest.signedInAs": "以 {{value1}} 的身份参加",
   "party.guest.leave": "离开",
   "party.tabs.songs": "歌曲",
-  "party.tabs.queue": "队列（{{value1}}）",
   "party.tabs.requests": "点歌",
   "party.tabs.remote": "遥控",
   "party.booth.title": "派对",

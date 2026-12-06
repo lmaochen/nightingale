@@ -1,8 +1,24 @@
+import { PauseIcon, PlayIcon, SkipForwardIcon, SlidersHorizontalIcon } from 'lucide-react';
+
 import type { PartyCommand, PartyControl } from '@/bridge/party';
 import type { PlaybackControl, PlaybackOptions, PlaybackProgress } from '@/bridge/playback-remote';
 import { RemotePlaybackSettings } from '@/features/remote/remote-playback-settings';
 import { t, useTranslation } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
+import { Empty, EmptyDescription, EmptyMedia } from '@/shared/components/ui/empty';
+
+const ACTION_CLASS = 'h-14 flex-1 text-sm [&_svg]:size-5';
+
+function RemoteUnavailable({ message }: { message: string }) {
+  return (
+    <Empty>
+      <EmptyMedia variant="icon">
+        <SlidersHorizontalIcon aria-hidden="true" />
+      </EmptyMedia>
+      <EmptyDescription className="text-sm">{message}</EmptyDescription>
+    </Empty>
+  );
+}
 
 const isPartyControl = (control: PlaybackControl): control is PartyControl =>
   control.type === 'skip-intro' ||
@@ -70,33 +86,30 @@ export function GuestRemote({
   useTranslation();
 
   if (!allowed) {
-    return (
-      <p className="py-6 text-center text-sm text-muted-foreground">{t('party.remote.off')}</p>
-    );
+    return <RemoteUnavailable message={t('party.remote.off')} />;
   }
   if (progress?.active !== true) {
-    return (
-      <p className="py-6 text-center text-sm text-muted-foreground">{t('party.remote.idle')}</p>
-    );
+    return <RemoteUnavailable message={t('party.remote.idle')} />;
   }
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex gap-2">
         <Button
-          variant="outline"
-          className="h-12 flex-1"
+          className={ACTION_CLASS}
           disabled={busy || progress.finished}
           onClick={() => onCommand(progress.paused ? 'resume' : 'pause')}
         >
+          {progress.paused ? <PlayIcon aria-hidden="true" /> : <PauseIcon aria-hidden="true" />}
           {t(progress.paused ? 'remote.queue.resume' : 'remote.queue.pause')}
         </Button>
         <Button
           variant="outline"
-          className="h-12 flex-1"
+          className={ACTION_CLASS}
           disabled={busy}
           onClick={() => onCommand('skip')}
         >
+          <SkipForwardIcon aria-hidden="true" />
           {t('party.remote.skipSong')}
         </Button>
       </div>

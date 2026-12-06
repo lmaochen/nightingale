@@ -134,7 +134,7 @@ function QueueItem({
       ) : null}
       <AlbumArt song={entry.song} className="size-10 rounded-sm" />
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center text-sm font-medium">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
           <p className="truncate">{entry.song.title}</p>
           {index === 0 ? (
             <span className="shrink-0 text-xs font-medium text-primary">

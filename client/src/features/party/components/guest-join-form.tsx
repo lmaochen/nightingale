@@ -1,3 +1,4 @@
+import { MicVocalIcon } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
 import { partyErrorMessage } from '@/features/party/lib/party-error';
@@ -29,10 +30,16 @@ export function GuestJoinForm({ invitePin, joining, error, onJoin }: GuestJoinFo
   };
 
   return (
-    <form onSubmit={submit} className="mx-auto flex w-full max-w-sm flex-col gap-4 px-4 py-10">
-      <div className="flex flex-col gap-1">
+    <form
+      onSubmit={submit}
+      className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-5 px-6 py-10"
+    >
+      <div className="flex flex-col items-center gap-2 text-center">
+        <span className="mb-2 grid size-16 place-items-center rounded-full bg-primary/15 text-primary">
+          <MicVocalIcon className="size-8" aria-hidden="true" />
+        </span>
         <h1 className="text-2xl font-semibold">{t('party.join.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('party.join.description')}</p>
+        <p className="text-sm text-balance text-muted-foreground">{t('party.join.description')}</p>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -43,7 +50,7 @@ export function GuestJoinForm({ invitePin, joining, error, onJoin }: GuestJoinFo
           onChange={(event) => setName(event.target.value)}
           autoComplete="nickname"
           maxLength={32}
-          className="h-11 text-base"
+          className="h-12 text-base"
         />
       </div>
 
@@ -56,7 +63,7 @@ export function GuestJoinForm({ invitePin, joining, error, onJoin }: GuestJoinFo
             onChange={(event) => setPin(event.target.value)}
             inputMode="numeric"
             autoComplete="off"
-            className="h-11 text-base"
+            className="h-12 text-base"
           />
         </div>
       ) : null}
@@ -67,7 +74,7 @@ export function GuestJoinForm({ invitePin, joining, error, onJoin }: GuestJoinFo
         </p>
       )}
 
-      <Button type="submit" className="h-11" disabled={!ready || joining}>
+      <Button type="submit" className="h-12 text-base" disabled={!ready || joining}>
         {t('party.join.submit')}
       </Button>
     </form>

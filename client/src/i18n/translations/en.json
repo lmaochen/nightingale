@@ -850,7 +850,6 @@
   "party.guest.signedInAs": "Singing as {{value1}}",
   "party.guest.leave": "Leave",
   "party.tabs.songs": "Songs",
-  "party.tabs.queue": "Queue ({{value1}})",
   "party.tabs.requests": "Request",
   "party.tabs.remote": "Remote",
   "party.booth.title": "Party",

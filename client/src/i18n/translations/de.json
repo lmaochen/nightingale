@@ -850,7 +850,6 @@
   "party.guest.signedInAs": "Du singst als {{value1}}",
   "party.guest.leave": "Verlassen",
   "party.tabs.songs": "Songs",
-  "party.tabs.queue": "Warteschlange ({{value1}})",
   "party.tabs.requests": "Wünschen",
   "party.tabs.remote": "Fernbedienung",
   "party.booth.title": "Party",

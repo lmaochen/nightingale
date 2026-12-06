@@ -850,7 +850,6 @@
   "party.guest.signedInAs": "Vous chantez en tant que {{value1}}",
   "party.guest.leave": "Quitter",
   "party.tabs.songs": "Chansons",
-  "party.tabs.queue": "File ({{value1}})",
   "party.tabs.requests": "Demander",
   "party.tabs.remote": "Télécommande",
   "party.booth.title": "Soirée",

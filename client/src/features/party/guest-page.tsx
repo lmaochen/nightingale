@@ -1,9 +1,10 @@
 import {
+  DownloadIcon,
   ListMusicIcon,
   LogOutIcon,
+  MicVocalIcon,
   MusicIcon,
   SlidersHorizontalIcon,
-  DownloadIcon,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
@@ -21,12 +22,17 @@ import { QueueList } from '@/features/playback-queue/components/queue-list';
 import { usePlaybackQueueQuery } from '@/features/playback-queue/use-playback-queue';
 import { useRemotePlayback } from '@/features/remote/hooks/use-remote-playback';
 import { t, tp, useTranslation } from '@/i18n';
+import { Badge } from '@/shared/components/ui/badge';
 import { Button } from '@/shared/components/ui/button';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/components/ui/tabs';
+import { cn } from '@/shared/utils/cn';
 
-const TAB_CONTENT_CLASS = 'flex min-h-0 flex-1 flex-col px-4 py-3';
-const TAB_TRIGGER_CLASS = 'h-full flex-col gap-0.5 text-[0.7rem]';
+const TAB_CONTENT_CLASS = 'flex min-h-0 flex-1 flex-col px-4 pt-1 pb-3';
+const TAB_TRIGGER_CLASS =
+  'h-16 flex-col gap-1 rounded-none text-xs data-active:bg-transparent data-active:text-primary dark:data-active:border-transparent dark:data-active:bg-transparent dark:data-active:text-primary [&_svg]:size-5';
+
+const initialOf = (name: string): string => (Array.from(name.trim())[0] ?? '').toLocaleUpperCase();
 
 /** How many songs are ahead of this guest's next turn, or `null` without one. */
 function songsBeforeTurn(entries: readonly PlaybackQueueEntry[], guestId: string): number | null {
@@ -41,7 +47,14 @@ function TurnNotice({ ahead }: { ahead: number | null }) {
   }
 
   return (
-    <p className="text-sm font-medium text-primary" aria-live="polite">
+    <p
+      className={cn(
+        'flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium',
+        ahead === 0 ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary',
+      )}
+      aria-live="polite"
+    >
+      <MicVocalIcon className="size-4 shrink-0" aria-hidden="true" />
       {ahead === 0 ? t('party.turn.next') : tp('party.turn.ahead', ahead)}
     </p>
   );
@@ -63,12 +76,18 @@ function GuestLobby({ token, guest, party, onLeave }: GuestLobbyProps) {
 
   return (
     <div className="mx-auto flex h-dvh max-w-xl flex-col overflow-x-hidden">
-      <header className="flex flex-col gap-2 border-b px-4 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <p className="min-w-0 truncate text-sm text-muted-foreground">
+      <header className="flex flex-col gap-3 px-4 pt-3 pb-2">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/15 text-sm font-semibold text-primary"
+            aria-hidden="true"
+          >
+            {initialOf(guest.name)}
+          </span>
+          <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
             {t('party.guest.signedInAs', { value1: guest.name })}
           </p>
-          <Button variant="ghost" size="sm" onClick={onLeave}>
+          <Button variant="ghost" size="lg" className="text-muted-foreground" onClick={onLeave}>
             <LogOutIcon aria-hidden="true" />
             {t('party.guest.leave')}
           </Button>
@@ -111,14 +130,21 @@ function GuestLobby({ token, guest, party, onLeave }: GuestLobbyProps) {
           />
         </TabsContent>
 
-        <TabsList className="h-14 w-full shrink-0 rounded-none border-t pb-[env(safe-area-inset-bottom)]">
+        <TabsList className="w-full shrink-0 rounded-none border-t bg-background p-0 pb-[env(safe-area-inset-bottom)] group-data-horizontal/tabs:h-auto">
           <TabsTrigger value="songs" className={TAB_TRIGGER_CLASS}>
             <MusicIcon aria-hidden="true" />
             {t('party.tabs.songs')}
           </TabsTrigger>
           <TabsTrigger value="queue" className={TAB_TRIGGER_CLASS}>
-            <ListMusicIcon aria-hidden="true" />
-            {t('party.tabs.queue', { value1: entries.length })}
+            <span className="relative">
+              <ListMusicIcon aria-hidden="true" />
+              {entries.length === 0 ? null : (
+                <Badge className="absolute -top-1.5 left-3.5 h-4 min-w-4 px-1 tabular-nums">
+                  {entries.length}
+                </Badge>
+              )}
+            </span>
+            {t('remote.queue.title')}
           </TabsTrigger>
           <TabsTrigger value="requests" className={TAB_TRIGGER_CLASS}>
             <DownloadIcon aria-hidden="true" />

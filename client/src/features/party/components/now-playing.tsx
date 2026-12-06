@@ -1,10 +1,11 @@
-import { MicVocalIcon, PauseIcon } from 'lucide-react';
+import { MicVocalIcon, MusicIcon, PauseIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import type { PartyStage } from '@/bridge/party';
 import type { PlaybackProgress } from '@/bridge/playback-remote';
 import { useRemoteTransport } from '@/features/remote/hooks/use-remote-playback';
 import { t, useTranslation } from '@/i18n';
+import { Badge } from '@/shared/components/ui/badge';
 import { Progress } from '@/shared/components/ui/progress';
 
 const NO_SEEK = () => undefined;
@@ -47,31 +48,43 @@ export function NowPlaying({ stage, progress }: NowPlayingProps) {
 
   // A stage without a live playback surface is a leftover, not a song.
   if (stage === null || progress?.active !== true) {
-    return <p className="text-sm text-muted-foreground">{t('party.stage.idle')}</p>;
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-dashed p-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+          <MusicIcon className="size-5" aria-hidden="true" />
+        </span>
+        <p className="text-sm text-muted-foreground">{t('party.stage.idle')}</p>
+      </div>
+    );
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-          {t('party.stage.nowPlaying')}
-        </p>
-        {progress.paused ? (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <PauseIcon className="size-3" aria-hidden="true" />
-            {t('party.stage.paused')}
-          </span>
-        ) : null}
+    <section
+      className="flex flex-col gap-3 rounded-xl border bg-card p-3"
+      aria-label={t('party.stage.nowPlaying')}
+    >
+      <div className="flex items-center gap-3">
+        <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+          {progress.paused ? (
+            <PauseIcon className="size-5" aria-hidden="true" />
+          ) : (
+            <MicVocalIcon className="size-5" aria-hidden="true" />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[0.65rem] font-medium tracking-wider text-muted-foreground uppercase">
+            {t(progress.paused ? 'party.stage.paused' : 'party.stage.nowPlaying')}
+          </p>
+          <p className="truncate text-base leading-tight font-semibold">{stage.title}</p>
+          <p className="truncate text-sm text-muted-foreground">{stage.artist}</p>
+        </div>
+        {stage.singer === null ? null : (
+          <Badge variant="secondary" className="h-6 max-w-28 px-2.5 text-xs">
+            <span className="truncate">{stage.singer}</span>
+          </Badge>
+        )}
       </div>
-      <p className="truncate text-base font-semibold">{stage.title}</p>
-      <p className="truncate text-sm text-muted-foreground">{stage.artist}</p>
-      {stage.singer === null ? null : (
-        <p className="flex min-w-0 items-center gap-1 text-sm text-primary">
-          <MicVocalIcon className="size-4 shrink-0" aria-hidden="true" />
-          <span className="truncate">{stage.singer}</span>
-        </p>
-      )}
       <StageProgress progress={progress} />
-    </div>
+    </section>
   );
 }
