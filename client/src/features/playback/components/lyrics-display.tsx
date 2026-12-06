@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 
 import { clampPlaybackScale } from '@/features/playback/lib/display-scale';
@@ -234,6 +235,8 @@ type LyricsDisplayProps = {
   fontScale?: number | null;
   performanceMode?: boolean;
   romanizationMode: LyricsRomanizationMode;
+  /** Shown under the lyrics in the same column, so it can never cover them. */
+  footer?: ReactNode;
 };
 
 const lyricPositions = (props: LyricsDisplayProps) => ({
@@ -250,7 +253,7 @@ const lyricFontSizes = (props: LyricsDisplayProps) => {
 };
 
 function LyricsDisplayImpl(props: LyricsDisplayProps) {
-  const { segments, romanizationMode } = props;
+  const { segments, romanizationMode, footer } = props;
   const { vertical, horizontal } = lyricPositions(props);
   const { currentFontSize, nextFontSize } = lyricFontSizes(props);
   const { isPlaying, paused } = usePlaybackTransportState();
@@ -366,6 +369,7 @@ function LyricsDisplayImpl(props: LyricsDisplayProps) {
         )}
       >
         <p className="rounded-md bg-black/35 px-3 py-1 text-sm text-white/55">Loading lyrics...</p>
+        {footer}
       </div>
     );
   }
@@ -441,6 +445,7 @@ function LyricsDisplayImpl(props: LyricsDisplayProps) {
           </p>
         </div>
       )}
+      {footer}
     </div>
   );
 }

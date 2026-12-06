@@ -6,7 +6,7 @@
  * presentational tree that consumes the playback contexts via hooks.
  */
 
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import type { PlaybackOptions, PlaybackProgress } from '@/bridge/playback-remote';
 import type { PlaybackPlayer } from '@/bridge/playback-session';
@@ -126,6 +126,16 @@ function PlaybackLayout({
     lyricsRomanizationMode,
   } = displaySettings(config);
   const hudPosition = lyricsVerticalPosition === 'top' ? 'bottom' : 'top';
+  const ticker = useMemo(() => {
+    if (!booth) {
+      return null;
+    }
+    return lyricsVerticalPosition === 'bottom' ? (
+      <PartyTicker singer={singer} className="w-full shrink-0 self-center" />
+    ) : (
+      <PartyTicker singer={singer} className="absolute inset-x-4 bottom-8 z-20 mx-auto" />
+    );
+  }, [booth, lyricsVerticalPosition, singer]);
   const sessionWindowControls = sessionPlayback && isTauri;
   const performanceMode = config?.playback_performance_mode ?? false;
   const showPitchGraph = (config?.playback_show_pitch_graph ?? true) && !performanceMode;
@@ -306,8 +316,9 @@ function PlaybackLayout({
             horizontalPosition={lyricsHorizontalPosition}
             scale={lyricsScale}
             romanizationMode={lyricsRomanizationMode}
+            footer={lyricsVerticalPosition === 'bottom' ? ticker : null}
           />
-          {booth && hudPosition !== 'bottom' ? <PartyTicker singer={singer} /> : null}
+          {lyricsVerticalPosition === 'center' ? ticker : null}
         </>
       )}
 
