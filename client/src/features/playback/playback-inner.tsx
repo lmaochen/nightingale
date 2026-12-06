@@ -134,6 +134,7 @@ function PlaybackLayout({
   const skipIntroSignalRef = useRef(0);
   const skipOutroSignalRef = useRef(0);
   const clearedFinishedSongRef = useRef(false);
+  const appliedSnapshotRef = useRef<{ paused?: boolean; guideVolume?: number; theme?: number }>({});
   const {
     lyricsVerticalPosition,
     lyricsHorizontalPosition,
@@ -305,9 +306,10 @@ function PlaybackLayout({
   }, [jukeboxActions, isFinished]);
 
   useEffect(() => {
-    if (!isReady || !snapshot) {
+    if (!isReady || !snapshot || appliedSnapshotRef.current.paused === snapshot.paused) {
       return;
     }
+    appliedSnapshotRef.current.paused = snapshot.paused;
     if (snapshot.paused && !paused) {
       handlePause();
       return;
@@ -322,9 +324,10 @@ function PlaybackLayout({
       return;
     }
     const target = snapshot.guide_volume;
-    if (typeof target !== 'number') {
+    if (typeof target !== 'number' || appliedSnapshotRef.current.guideVolume === target) {
       return;
     }
+    appliedSnapshotRef.current.guideVolume = target;
     if (Math.abs(target - guideVolume) < 0.01) {
       return;
     }
@@ -335,9 +338,14 @@ function PlaybackLayout({
     if (!isReady || !snapshot) {
       return;
     }
-    if (typeof snapshot.theme !== 'number' || themes.length === 0) {
+    if (
+      typeof snapshot.theme !== 'number' ||
+      themes.length === 0 ||
+      appliedSnapshotRef.current.theme === snapshot.theme
+    ) {
       return;
     }
+    appliedSnapshotRef.current.theme = snapshot.theme;
     const target = themes[Math.abs(Math.trunc(snapshot.theme)) % themes.length];
     const targetKey = themeKey(target);
     if (targetKey === themeKey(theme)) {

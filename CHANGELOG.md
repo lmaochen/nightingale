@@ -28,6 +28,7 @@ below.
 
 ### Fixes
 
+- Pause, guide vocals and theme changes on the host screen now stick during a karaoke session instead of snapping straight back.
 - Song analysis is faster in Docker containers with a CPU limit: the analyzer now matches its worker threads to the limit instead of fighting it.
 - An empty library folder now says no songs were found once the scan finishes, instead of showing “Connecting…” forever.
 - Lyric lines now scale with viewport width and balance wrapped lines, so medium-length sentences no longer strand their last word on a new line.
