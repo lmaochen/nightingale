@@ -6,31 +6,38 @@ import { useEffect, useState } from 'react';
 
 import { loadTranscript } from '@/bridge/playback';
 import { splitLongSegments } from '@/features/playback/utils/transcript-segments';
-import type { Segment } from '@/types/Transcript';
+import { t } from '@/i18n';
+import type { Segment, Transcript } from '@/types/Transcript';
 
 export function usePlaybackTranscript(fileHash: string) {
   const [segments, setSegments] = useState<Segment[]>([]);
   const [transcriptSource, setTranscriptSource] = useState('generated');
+  const [isReady, setIsReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
     const loadWithRetry = (attempt: number) => {
       void loadTranscript(fileHash)
-        .then((transcript) => {
+        .then((transcript: Transcript) => {
           if (cancelled) {
             return;
           }
           setSegments(splitLongSegments(transcript.segments));
           setTranscriptSource(transcript.source ?? 'generated');
+          setIsReady(true);
         })
-        .catch(() => {
+        .catch((reason: unknown) => {
           if (cancelled) {
             return;
           }
           if (attempt >= 7) {
-            setSegments([]);
-            setTranscriptSource('generated');
+            setError(
+              t('playback.lyrics.loadError', {
+                error: reason instanceof Error ? reason.message : String(reason),
+              }),
+            );
             return;
           }
           window.setTimeout(() => {
@@ -40,10 +47,11 @@ export function usePlaybackTranscript(fileHash: string) {
     };
 
     loadWithRetry(0);
+
     return () => {
       cancelled = true;
     };
   }, [fileHash]);
 
-  return { segments, transcriptSource };
+  return { segments, transcriptSource, isReady, error };
 }

@@ -1,70 +1,50 @@
-import { useCallback } from 'react';
-
-import { useDialogNav } from '@/features/menu/hooks/use-dialog-nav';
+import type { PlaybackCommand } from '@/bridge/playback-status';
+import { PlaybackActionButtons } from '@/features/playback/components/playback-action-buttons';
+import type { PlaybackAction } from '@/features/playback/lib/playback-actions';
+import { t } from '@/i18n';
 import {
   AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/shared/components/ui/alert-dialog';
-import { cn } from '@/shared/utils/cn';
-
-const RING = 'ring-2 ring-primary';
-const NO_FOCUS_RING = 'focus-visible:ring-0 focus-visible:border-transparent';
 
 type PauseOverlayProps = {
   open: boolean;
-  exitLabel: string;
-  onExit: () => void;
-  onContinue: () => void;
+  actions: PlaybackAction[];
+  onCommand: (command: PlaybackCommand) => void;
 };
 
-export const PauseOverlay = ({ open, exitLabel, onExit, onContinue }: PauseOverlayProps) => {
-  const onConfirm = useCallback(
-    (index: number) => {
-      if (index === 0) {
-        onContinue();
-      } else {
-        onExit();
-      }
-    },
-    [onContinue, onExit],
-  );
-
-  const { focusedIndex } = useDialogNav({
-    open,
-    itemCount: 2,
-    onConfirm,
-    onBack: onContinue,
-  });
+export const PauseOverlay = ({ open, actions, onCommand }: PauseOverlayProps) => {
+  const onContinue = () => onCommand('resume');
 
   return (
-    <AlertDialog open={open} onOpenChange={(v) => !v && onContinue()}>
-      <AlertDialogContent onEscapeKeyDown={(e) => e.preventDefault()}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Paused</AlertDialogTitle>
-          <AlertDialogDescription>Exiting now won&apos;t save your progress</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel
-            onClick={onContinue}
-            className={cn(NO_FOCUS_RING, open && focusedIndex === 0 && RING)}
-          >
-            Continue
-          </AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            onClick={onExit}
-            className={cn(NO_FOCUS_RING, open && focusedIndex === 1 && RING)}
-          >
-            {exitLabel}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <>
+      {open && <div className="fixed inset-0 z-40 bg-black/80" aria-hidden />}
+      <AlertDialog open={open} onOpenChange={(value) => !value && onContinue()}>
+        <AlertDialogContent
+          style={{ animation: 'none' }}
+          onEscapeKeyDown={(event) => event.preventDefault()}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('playback.pauseOverlay.paused')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('playback.pauseOverlay.exitingNowWonAposTDescription')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <PlaybackActionButtons
+              actions={actions}
+              onCommand={onCommand}
+              open={open}
+              onBack={onContinue}
+              className="w-full justify-end"
+            />
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 };

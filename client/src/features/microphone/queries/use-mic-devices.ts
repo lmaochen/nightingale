@@ -9,6 +9,7 @@ export type MicDevice = {
   deviceId: string;
   label: string;
   name: string;
+  channelCount: number;
 };
 
 const MIC_DEVICE_CACHE_MS = 60_000;
@@ -21,19 +22,41 @@ const browserMediaDevices = (): MediaDevices | undefined => {
   return navigator.mediaDevices;
 };
 
-async function listMicDevices(adapter: MicrophoneAdapter): Promise<MicDevice[]> {
-  const mics = await adapter.listDevices();
-  return mics.map(({ id, name, host }: MicrophoneInfo) => ({
-    deviceId: id,
-    label: host === 'Browser' ? name : `${host}: ${name}`,
-    name,
-  }));
+async function listMicDevices(
+  adapter: MicrophoneAdapter,
+  combineChannels: boolean,
+): Promise<MicDevice[]> {
+  const mics = await adapter.listDevices(combineChannels);
+  const seen = new Set<string>();
+  return mics
+    .filter(({ name, host }) => {
+      const key = `${host}\u0000${name}`;
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    })
+    .map(({ id, name, host, channel_count }: MicrophoneInfo) => ({
+      deviceId: id,
+      label: host === 'Browser' ? name : `${host}: ${name}`,
+      name,
+      channelCount: channel_count,
+    }));
 }
 
-export function useMicDevicesQuery(adapter: MicrophoneAdapter = microphoneAdapter) {
+export function useMicDevicesQuery(
+  adapter: MicrophoneAdapter = microphoneAdapter,
+  enabled = true,
+  combineChannels = true,
+) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+
     const mediaDevices = browserMediaDevices();
     if (!mediaDevices) {
       return undefined;
@@ -46,14 +69,15 @@ export function useMicDevicesQuery(adapter: MicrophoneAdapter = microphoneAdapte
     return () => {
       mediaDevices.removeEventListener('devicechange', refresh);
     };
-  }, [queryClient]);
+  }, [enabled, queryClient]);
 
   const query = useQuery({
-    queryKey: MIC_DEVICES,
-    queryFn: () => listMicDevices(adapter),
+    queryKey: [...MIC_DEVICES, combineChannels],
+    queryFn: () => listMicDevices(adapter, combineChannels),
     staleTime: MIC_DEVICE_CACHE_MS,
     cacheTime: MIC_DEVICE_CACHE_MS,
     retry: false,
+    enabled,
     // Unlike initialData, placeholderData does not mark an empty list as a
     // successful, fresh response and therefore does not suppress enumeration.
     placeholderData: [],
@@ -61,6 +85,9 @@ export function useMicDevicesQuery(adapter: MicrophoneAdapter = microphoneAdapte
   return { ...query, data: query.data ?? EMPTY_MIC_DEVICES };
 }
 
-export function useMicDevices(adapter: MicrophoneAdapter = microphoneAdapter) {
-  return useMicDevicesQuery(adapter).data;
+export function useMicDevices(
+  adapter: MicrophoneAdapter = microphoneAdapter,
+  combineChannels = true,
+) {
+  return useMicDevicesQuery(adapter, true, combineChannels).data;
 }

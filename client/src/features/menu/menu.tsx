@@ -2,11 +2,9 @@ import { useCallback } from 'react';
 import { Outlet, useLocation } from 'react-router';
 
 import { EXIT_SUPPORTED } from '@/bridge/exit';
-import { EmptySongList } from '@/features/library/components/song-list/empty-song-list';
-import { SongList } from '@/features/library/components/song-list/song-list';
-import { useSongsMeta } from '@/features/library/queries/use-songs';
 import { EditLyricsDialog } from '@/features/lyrics/components';
 import { SelectLanguageDialog } from '@/features/lyrics/components/language';
+import { ViewLyricsDialog } from '@/features/lyrics/components/view-lyrics';
 import { ClearCacheDialog } from '@/features/menu/components/clear-cache';
 import { DonateDialog } from '@/features/menu/components/donate';
 import { ExitDialog } from '@/features/menu/components/exit';
@@ -16,6 +14,7 @@ import { RequestSongDialog } from '@/features/menu/components/request-song';
 import { Sidebar } from '@/features/menu/components/sidebar/sidebar';
 import { useDialog, type DialogMode } from '@/features/menu/hooks/use-dialog';
 import { useMenuNav } from '@/features/menu/hooks/use-menu-nav';
+import { QueuePlaybackListener } from '@/features/playback-queue/components/queue-playback-listener';
 import { CreateProfileDialog } from '@/features/profiles/components/create';
 import { LeaderboardsDialog } from '@/features/profiles/components/leaderboards';
 import { SelectProfileDialog } from '@/features/profiles/components/select';
@@ -27,20 +26,6 @@ import { PlexConnectDialog } from '@/features/sources/components/plex-connect';
 import { FolderSourceConfirmDialog } from '@/features/sources/components/source-change-warning';
 import { UpdateDialog } from '@/features/updates/components';
 import { SidebarInset } from '@/shared/components/ui/sidebar';
-
-export const MenuIndex = () => {
-  const { data: meta, isLoading: isLoadingMeta } = useSongsMeta();
-
-  if (isLoadingMeta) {
-    return null;
-  }
-
-  if (typeof meta?.folder === 'string' && meta.folder !== '') {
-    return <SongList />;
-  }
-
-  return <EmptySongList />;
-};
 
 const SourceDialogs = ({ mode }: { mode: DialogMode }) => (
   <>
@@ -90,8 +75,10 @@ export const MenuLayout = () => {
       <ReanalyzeAllDialog />
       <SelectLanguageDialog />
       <EditLyricsDialog />
+      <ViewLyricsDialog />
       <ClearCacheDialog />
       <SourceDialogs mode={mode} />
+      <QueuePlaybackListener />
       <Setup />
       <SidebarInset>
         <Outlet />

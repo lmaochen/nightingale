@@ -1,4 +1,5 @@
 mod analyzer;
+mod backgrounds;
 mod cache;
 mod config;
 mod downtify;
@@ -9,13 +10,16 @@ mod library_model;
 mod lrc;
 mod lyrics;
 pub mod media_server;
+pub mod nge_format;
 mod playback;
 mod playback_queue;
 mod playback_session;
 mod profile;
+mod remote_control;
 mod scanner;
 mod secret;
 mod song;
+mod song_export;
 mod source;
 mod usdx;
 mod vendor;
@@ -26,12 +30,18 @@ pub use analyzer::{
     reanalyze_force_transcribe, reanalyze_full, reanalyze_transcript, refresh_metadata,
     shutdown_server,
 };
+pub use backgrounds::{
+    BackgroundSelection, CustomBackground, CustomBackgroundKind, CustomBackgroundSource,
+    MAX_BACKGROUND_UPLOAD_BYTES, add_custom_background_url, custom_background_kind_for_name,
+    custom_background_max_bytes, import_custom_background_file, load_custom_background_shader,
+    remove_custom_background, resolve_custom_background_path,
+};
 pub use cache::{
     CacheDir, CachePaths, CacheStats, cache_roots, change_app_data_path, clear_models,
     clear_videos, default_nightingale_dir, nightingale_dir, normalized_target_path, same_path,
     set_default_data_path,
 };
-pub use config::{AppConfig, LibrarySource};
+pub use config::{AppConfig, LibrarySource, WindowState};
 pub use downtify::{
     load_queue as downtify_load_queue, queue_download as downtify_queue_download,
     search_songs as downtify_search_songs,
@@ -43,26 +53,26 @@ pub use library_model::{
     SongsStore, SortDirection,
 };
 pub use lyrics::{
-    LrclibCandidate, LyricsFile, apply_timed_lyrics, load_lyrics_file, provide_lrc,
-    save_lyrics_and_realign, search_lrclib_for_hash,
+    LineWindow, LrclibCandidate, LyricsFile, SidecarLrc, SidecarLrcKind, align_lrc_lyrics,
+    apply_timed_lyrics, load_lyrics_file, load_sidecar_lrc, provide_lrc, save_lyrics_and_realign,
+    search_lrclib_for_hash,
 };
-pub use media_server::MediaEndpoint;
+pub use media_server::{MediaEndpoint, local_media_roots};
 pub use playback::{
     AudioPaths, CacheWarmupStatus, PixabayVideoDownloaded, PlaybackWarmupStatus, ShiftDone,
-    ShiftResult, StemsReady,
-    download_pixabay_videos, ensure_mp3_stems, ensure_mp3_stems_ready_payload,
-    ensure_playable_source_video, get_audio_paths, get_audio_paths_client_mp3,
-    get_cached_pixabay_videos, load_transcript,
-    playback_warmup_status,
+    ShiftResult, StemsReady, download_pixabay_videos, ensure_mp3_stems,
+    ensure_mp3_stems_ready_payload, ensure_playable_source_video, get_audio_paths,
+    get_audio_paths_client_mp3, get_cached_pixabay_videos, load_transcript, playback_warmup_status,
     prefetch_one_per_flavor, shift_key, shift_key_done_payload, shift_tempo,
-    shift_tempo_done_payload,
-    warm_server_pcm_cache_background, warm_stems_cache_background,
+    shift_tempo_done_payload, warm_server_pcm_cache_background, warm_stems_cache_background,
 };
 pub use playback_queue::{PlaybackQueue, PlaybackQueueEntry};
-pub use playback_session::{PlaybackSession, PlaybackSessionStore};
+pub use playback_session::{PlaybackPlayer, PlaybackSession, PlaybackSessionStore};
 pub use profile::ProfileStore;
-pub use scanner::start_scan;
+pub use remote_control::{REMOTE_PORT, RemoteControl, RemoteInfo, lan_base, lan_ip};
+pub use scanner::{CacheReconcileSummary, reconcile_cache, start_scan};
 pub use song::{Song, SongOrigin};
+pub use song_export::{export_song_nge, exports_dir};
 pub use source::{
     JellyfinAuth, JellyfinSource, MediaSource, NavidromeAuth, NavidromeSource, PlexAuth,
     PlexSource, SourceKind, active_source,

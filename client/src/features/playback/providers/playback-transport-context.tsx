@@ -22,12 +22,14 @@ import { toast } from 'sonner';
 
 import { ensureMp3Stems, onStemsReady } from '@/bridge/playback';
 import { isSessionPlayback } from '@/bridge/playback-session';
+import { setWakeLockDesired } from '@/bridge/wake-lock';
 import { closePlaybackWindow } from '@/bridge/window';
 import {
   type AudioPlayer,
   type TimeSubscriber,
   useAudioPlayer,
 } from '@/features/playback/hooks/use-audio-player';
+import { t } from '@/i18n';
 
 export type PlaybackTransportState = {
   isReady: boolean;
@@ -40,6 +42,7 @@ export type PlaybackTransportState = {
   duration: number;
   guideVolume: number;
   decodeFormat: 'wav' | 'mp3' | null;
+  masterVolume: number;
   guideAvailable: boolean;
   error: string | null;
 };
@@ -49,9 +52,11 @@ export type PlaybackTransportActions = {
   getCurrentTime: () => number;
   seek: (time: number) => void;
   setGuideVolume: (volume: number) => void;
+  setMasterVolume: (volume: number) => void;
   getVocalsBuffer: AudioPlayer['getVocalsBuffer'];
   getScoringBuffer: AudioPlayer['getScoringBuffer'];
   getAudioContext: AudioPlayer['getAudioContext'];
+  startPlayback: () => void;
   /** Raw audio-engine pause; does NOT raise the `paused` UI flag. */
   pauseAudio: () => void;
   handlePause: () => void;
@@ -68,6 +73,7 @@ type PlaybackTransportProviderProps = {
   performanceMode: boolean;
   stickyPredecode: boolean;
   fastStartInstrumentalFirst: boolean;
+  initialMasterVolume: number;
   children: ReactNode;
 };
 
@@ -77,12 +83,14 @@ export function PlaybackTransportProvider({
   performanceMode,
   stickyPredecode,
   fastStartInstrumentalFirst,
+  initialMasterVolume,
   children,
 }: PlaybackTransportProviderProps) {
   const navigate = useNavigate();
   // Snapshot the initial guide volume so changing config later doesn't
   // re-instantiate the audio engine via useAudioPlayer's effect deps.
   const [initialGuideVolumeSnapshot] = useState(initialGuideVolume);
+  const [initialMasterVolumeSnapshot] = useState(initialMasterVolume);
 
   const [stemsReady, setStemsReady] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -105,7 +113,9 @@ export function PlaybackTransportProvider({
         return;
       }
       if (typeof event.error === 'string' && event.error !== '') {
-        toast.error(`Stem conversion failed: ${event.error}`);
+        toast.error(
+          t('playback.playbackTransportContext.stemConversionFailed', { value1: event.error }),
+        );
         void navigate('/', { replace: true });
       } else {
         setStemsReady(true);
@@ -129,7 +139,7 @@ export function PlaybackTransportProvider({
 
   const audio = useAudioPlayer(
     fileHash,
-    initialGuideVolumeSnapshot,
+    { guide: initialGuideVolumeSnapshot, master: initialMasterVolumeSnapshot },
     stemsReady,
     undefined,
     performanceMode,
@@ -144,26 +154,22 @@ export function PlaybackTransportProvider({
     }
     if (!audio.isReady) {
       setBootStage('Decoding audio');
+      return;
     }
-  }, [audio.isReady, stemsReady]);
+    if (isBooting) {
+      // PlaybackStartupProvider starts audio once transcript and background are ready.
+      setBootStage('Finalizing playback');
+    }
+  }, [audio.isReady, isBooting, stemsReady]);
 
   useEffect(() => {
-    if (!stemsReady || !audio.isReady || !isBooting) {
-      return undefined;
+    if (!isBooting || !audio.isPlaying) {
+      return;
     }
-    setBootStage('Finalizing playback');
-
-    const timer = window.setTimeout(() => {
-      audio.play();
-      setPaused(false);
-      setIsBooting(false);
-      setBootStage('Ready');
-    }, 350);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [audio.isReady, audio.play, isBooting, stemsReady]);
+    setPaused(false);
+    setIsBooting(false);
+    setBootStage('Ready');
+  }, [audio.isPlaying, isBooting]);
 
   useEffect(() => {
     if (typeof audio.error === 'string' && audio.error !== '') {
@@ -171,6 +177,11 @@ export function PlaybackTransportProvider({
       void navigate('/', { replace: true });
     }
   }, [audio.error, navigate]);
+
+  useEffect(() => {
+    setWakeLockDesired(audio.isPlaying);
+    return () => setWakeLockDesired(false);
+  }, [audio.isPlaying]);
 
   const handlePause = useCallback(() => {
     audio.pause();
@@ -203,6 +214,7 @@ export function PlaybackTransportProvider({
       duration: audio.duration,
       guideVolume: audio.guideVolume,
       decodeFormat: audio.decodeFormat,
+      masterVolume: audio.masterVolume,
       guideAvailable: audio.guideAvailable,
       error: audio.error,
     }),
@@ -216,6 +228,7 @@ export function PlaybackTransportProvider({
       audio.duration,
       audio.guideVolume,
       audio.decodeFormat,
+      audio.masterVolume,
       audio.guideAvailable,
       audio.error,
       paused,
@@ -228,9 +241,11 @@ export function PlaybackTransportProvider({
       getCurrentTime: audio.getCurrentTime,
       seek: audio.seek,
       setGuideVolume: audio.setGuideVolume,
+      setMasterVolume: audio.setMasterVolume,
       getVocalsBuffer: audio.getVocalsBuffer,
       getScoringBuffer: audio.getScoringBuffer,
       getAudioContext: audio.getAudioContext,
+      startPlayback: audio.play,
       pauseAudio: audio.pause,
       handlePause,
       handleContinue,
@@ -241,9 +256,11 @@ export function PlaybackTransportProvider({
       audio.getCurrentTime,
       audio.seek,
       audio.setGuideVolume,
+      audio.setMasterVolume,
       audio.getVocalsBuffer,
       audio.getScoringBuffer,
       audio.getAudioContext,
+      audio.play,
       audio.pause,
       handlePause,
       handleContinue,

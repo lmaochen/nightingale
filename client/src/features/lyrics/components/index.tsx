@@ -3,8 +3,10 @@ import { useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { openUrl } from '@/bridge/opener';
 import { useLyricsEditor } from '@/features/lyrics/hooks/use-lyrics-editor';
+import { TIMING_CHOICES, type TimingChoice } from '@/features/lyrics/lib/timing-choice';
 import { useSaveLyricsMutation } from '@/features/lyrics/mutations/use-save-lyrics-mutation';
 import {
+  useAlignLrcMutation,
   useApplyTimedLyricsMutation,
   useProvideLrcMutation,
 } from '@/features/lyrics/mutations/use-timed-lyrics-mutation';
@@ -16,6 +18,8 @@ import {
 } from '@/features/lyrics/utils/edit-lyrics';
 import { useDialog } from '@/features/menu/hooks/use-dialog';
 import { useDialogNav } from '@/features/menu/hooks/use-dialog-nav';
+import { t } from '@/i18n';
+import { Trans } from '@/i18n/trans';
 import {
   Dialog,
   DialogContent,
@@ -29,10 +33,11 @@ import type { Song } from '@/types/Song';
 
 import { CarouselNav } from './carousel-nav';
 import { EditLyricsFooter } from './edit-lyrics-footer';
-import { LrcOptions, type TimingChoice } from './lrc-options';
+import { LrcOptions } from './lrc-options';
 import { LrclibMatches } from './lrclib-matches';
 import { LyricsEditor } from './lyrics-editor';
 import { ringFor } from './parts';
+import { SidecarLrcNotice } from './sidecar-lrc-notice';
 
 export { isEditLyricsDialogMode } from '@/features/lyrics/utils/edit-lyrics';
 
@@ -78,14 +83,11 @@ type FooterMessageInput = {
 
 const footerMessage = (input: FooterMessageInput): string | undefined => {
   const hints: string[] = [];
-  if (!input.hasLrc) {
-    hints.push('Paste LRC / Enhanced LRC to set timing directly.');
-  }
   if (input.useProvidedTiming && input.lrcLevel === 'line') {
-    hints.push('Line-level LRC highlights whole lines — no per-word timing.');
+    hints.push(t('lyrics.footer.lineTimedHint'));
   }
   if (input.hasLrc && input.useProvidedTiming && !input.willSeparate && !input.stemsSeparated) {
-    hints.push('Original mix is used, so pitch scoring will likely be inaccurate.');
+    hints.push(t('lyrics.footer.originalMixWarning'));
   }
 
   return hints.length > 0 ? hints.join(' ') : undefined;
@@ -141,11 +143,11 @@ const getSaveLabel = (
 ): string => {
   if (useProvidedTiming) {
     if (willSeparate) {
-      return 'Save & separate stems';
+      return t('lyrics.actions.saveAndSeparate');
     }
-    return isAnalyzed ? 'Use timed lyrics' : 'Save timed lyrics';
+    return t(isAnalyzed ? 'lyrics.actions.useTimedLyrics' : 'lyrics.actions.saveTimedLyrics');
   }
-  return isAnalyzed ? 'Save & realign' : 'Save & analyze';
+  return t(isAnalyzed ? 'lyrics.actions.saveAndRealign' : 'lyrics.actions.saveAndAnalyze');
 };
 
 type NavLayout = {
@@ -205,7 +207,7 @@ function navLayout({
   } else {
     segments.push({ key: 'editor', width: 1 });
     if (timingNav) {
-      segments.push({ key: 'timing', width: 2 });
+      segments.push({ key: 'timing', width: TIMING_CHOICES.length });
     }
     if (audioNav) {
       segments.push({ key: 'audio', width: 2 });
@@ -279,7 +281,7 @@ const EditLyricsWorkspace = (props: EditLyricsWorkspaceProps) => {
                 props.headerSegment !== null && props.isFocused(props.headerSegment, slot),
               )}
             >
-              {tab === 'edit' ? 'Edit' : 'LRCLIB matches'}
+              {t(tab === 'edit' ? 'common.actions.edit' : 'lyrics.tabs.lrclibMatches')}
               {tab === 'lrclib' &&
                 (props.matchesLoading ? (
                   <Loader2Icon className="size-3 animate-spin" />
@@ -345,6 +347,7 @@ export const EditLyricsDialog = () => {
   const provideLrcMutation = useProvideLrcMutation();
   const applyTimedMutation = useApplyTimedLyricsMutation();
   const saveLyricsMutation = useSaveLyricsMutation();
+  const alignLrcMutation = useAlignLrcMutation();
 
   const [activeTab, setActiveTab] = useState<EditLyricsTab>('edit');
   const [carouselIndex, setCarouselIndex] = useState(0);
@@ -373,6 +376,7 @@ export const EditLyricsDialog = () => {
     provideLrcMutation.isLoading,
     applyTimedMutation.isLoading,
     saveLyricsMutation.isLoading,
+    alignLrcMutation.isLoading,
   ].some(Boolean);
   const canSave = canSaveLyrics(
     saving,
@@ -415,6 +419,11 @@ export const EditLyricsDialog = () => {
       return;
     }
 
+    if (hasLrc && timingChoice === 'anchored') {
+      alignLrcMutation.mutate({ hash, lrcText: editor.text, title }, { onSuccess: close });
+      return;
+    }
+
     const lines = hasLrc ? stripLrcToPlainLines(editor.text) : editor.normalized;
     if (lines.length === 0) {
       return;
@@ -433,6 +442,12 @@ export const EditLyricsDialog = () => {
       return;
     }
     editor.setText(candidate.synced_lyrics);
+    setTimingChoice('provided');
+    setActiveTab('edit');
+  };
+
+  const applySidecar = () => {
+    editor.applySidecar();
     setTimingChoice('provided');
     setActiveTab('edit');
   };
@@ -475,7 +490,7 @@ export const EditLyricsDialog = () => {
 
       const handleOption = (): boolean => {
         if (layout.timingSegment !== null && segment === layout.timingSegment) {
-          setTimingChoice(slot === 0 ? 'provided' : 'align');
+          setTimingChoice(TIMING_CHOICES[slot] ?? 'align');
           return true;
         }
         if (layout.audioSegment !== null && segment === layout.audioSegment) {
@@ -576,7 +591,17 @@ export const EditLyricsDialog = () => {
         lineCount={editor.normalized.length}
         isDirty={editor.isDirty}
         focused={editorFocused}
+        hasLrc={hasLrc}
       />
+      {editor.sidecar ? (
+        <SidecarLrcNotice
+          fileName={editor.sidecar.file_name}
+          kind={editor.sidecar.kind}
+          showing={editor.showingSidecar}
+          canUse={editor.canUseSidecar && !saving}
+          onUse={applySidecar}
+        />
+      ) : null}
       <LrcOptions
         level={lrcLevel}
         stemsSeparated={stemsSeparated}
@@ -609,21 +634,26 @@ export const EditLyricsDialog = () => {
       <DialogContent className="flex h-[85vh] flex-col sm:max-w-2xl">
         <div ref={containerRef} className="contents">
           <DialogHeader>
-            <DialogTitle>Edit lyrics</DialogTitle>
+            <DialogTitle>{t('lyrics.main.editLyrics')}</DialogTitle>
             <DialogDescription>
-              Type plain lyrics to run alignment, or paste{' '}
-              <a
-                href={LRC_SPEC_URL}
-                rel="noreferrer"
-                onClick={(event) => {
-                  event.preventDefault();
-                  void openUrl(LRC_SPEC_URL);
+              <Trans
+                id="lyrics.main.typePlainLyricsToRunDescription"
+                values={{
+                  lrc: (
+                    <a
+                      href={LRC_SPEC_URL}
+                      rel="noreferrer"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        void openUrl(LRC_SPEC_URL);
+                      }}
+                      className="text-primary underline underline-offset-2 hover:text-primary/80"
+                    >
+                      {t('lyrics.main.lrcEnhancedLrc')}
+                    </a>
+                  ),
                 }}
-                className="text-primary underline underline-offset-2 hover:text-primary/80"
-              >
-                LRC / Enhanced LRC
-              </a>{' '}
-              to set timing directly.
+              />
             </DialogDescription>
           </DialogHeader>
 

@@ -25,15 +25,15 @@ pub fn load_queue(base_url: Option<&str>) -> Result<Vec<Value>, NightingaleError
 
 fn song_identity(song: &Value) -> Option<String> {
     let obj = song.as_object()?;
-    if let Some(song_id) = obj.get("song_id").and_then(Value::as_str) {
-        if !song_id.trim().is_empty() {
-            return Some(format!("song_id:{}", song_id.trim()));
-        }
+    if let Some(song_id) = obj.get("song_id").and_then(Value::as_str)
+        && !song_id.trim().is_empty()
+    {
+        return Some(format!("song_id:{}", song_id.trim()));
     }
-    if let Some(url) = obj.get("url").and_then(Value::as_str) {
-        if !url.trim().is_empty() {
-            return Some(format!("url:{}", url.trim()));
-        }
+    if let Some(url) = obj.get("url").and_then(Value::as_str)
+        && !url.trim().is_empty()
+    {
+        return Some(format!("url:{}", url.trim()));
     }
     None
 }
@@ -63,7 +63,10 @@ pub fn queue_download(song: Value, base_url: Option<&str>) -> Result<(), Nightin
             let Some(obj) = entry.as_object() else {
                 continue;
             };
-            let status = obj.get("status").and_then(Value::as_str).unwrap_or_default();
+            let status = obj
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if status == "error" {
                 continue;
             }

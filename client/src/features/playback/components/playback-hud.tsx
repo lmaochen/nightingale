@@ -1,11 +1,21 @@
+import {
+  ChevronDownIcon,
+  EarIcon,
+  ImageIcon,
+  MicIcon,
+  SlidersHorizontalIcon,
+  VideoIcon,
+} from 'lucide-react';
 import { forwardRef, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import type { MicDevice } from '@/features/microphone/queries/use-mic-devices';
 import type { JukeboxQueueItem } from '@/features/playback/hooks/use-jukebox-session';
 import { usePlaybackConfigPersist } from '@/features/playback/hooks/use-playback-config-persist';
-import type { VideoFlavor } from '@/features/playback/lib/video-flavor';
+import { FLAVORS, videoFlavorLabel, type VideoFlavor } from '@/features/playback/lib/video-flavor';
 import {
   usePlaybackMicActions,
   usePlaybackMicState,
+  type PlaybackPlayerMicState,
   usePlaybackThemeActions,
   usePlaybackThemeState,
   usePlaybackTranscriptActions,
@@ -14,42 +24,25 @@ import {
   usePlaybackTransportState,
 } from '@/features/playback/providers';
 import { computeLyricGapCaption, findCurrentSegment } from '@/features/playback/utils/lyrics-gap';
+import { playerDisplayName } from '@/features/playback/utils/player-display-name';
+import { t, useTranslation } from '@/i18n';
+import { Checkbox } from '@/shared/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/shared/components/ui/select';
+import { playerColorOption } from '@/shared/player-colors';
+import { cn } from '@/shared/utils/cn';
 import type { AppConfig } from '@/types/AppConfig';
 
-import { isPixabayTheme, nextThemeIndex, themeName } from './theme';
-
-const KARAOKE_JOIN_INTENT_KEY = 'nightingale.karaoke.join-intent';
-
-function isHostBoothIntentActive(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  try {
-    const raw = window.localStorage.getItem(KARAOKE_JOIN_INTENT_KEY);
-    if (!raw) {
-      return false;
-    }
-    const parsed = JSON.parse(raw) as { asHost?: unknown };
-    return parsed.asHost === true;
-  } catch {
-    return false;
-  }
-}
-
-function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds) % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-function formatGuideText(volume: number): string {
-  const pct = Math.round(volume * 100);
-  return pct === 0 ? 'Guide: OFF' : `Guide: ${pct}% [G +/-]`;
-}
-
-function formatThemeText(themeIndex: number, videoFlavor: VideoFlavor): string {
-  return `Theme: ${themeName(themeIndex, videoFlavor)} [T${isPixabayTheme(themeIndex) ? '/F' : ''}]`;
-}
+import { LiveStars } from './live-stars';
+import { HudSetting, HudSettingValue, ShortcutKeys } from './playback-hud-setting';
+import { PlaybackTransportControls } from './playback-transport-controls';
+import { PlaybackVolumeControl } from './playback-volume-control';
+import { isPixabayTheme, themeKey, themeName, type PlaybackTheme } from './theme';
 
 const SkipButton = forwardRef<HTMLButtonElement, { label: string; onClick: () => void }>(
   ({ label, onClick }, ref) => (
@@ -65,46 +58,10 @@ const SkipButton = forwardRef<HTMLButtonElement, { label: string; onClick: () =>
   ),
 );
 
-function HintText({ children, fontSize = 'sm' }: { children: React.ReactNode; fontSize?: string }) {
-  return <p className={`text-${fontSize} text-white/50`}>{children}</p>;
-}
-
-/**
- * A tappable shortcut chip. Shows the keyboard key (so it doubles as a hint)
- * while giving touch users a real, finger-sized target for the same action.
- */
-function KeyChip({
-  label,
-  ariaLabel,
-  onClick,
-}: {
-  label: string;
-  ariaLabel: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={ariaLabel}
-      onClick={onClick}
-      className="pointer-events-auto inline-flex min-h-[1.75rem] min-w-[1.75rem] touch-manipulation items-center justify-center rounded-sm border border-white/20 px-1.5 text-xs text-white/70 transition-colors hover:bg-white/15 active:bg-white/30"
-    >
-      {label}
-    </button>
-  );
-}
-
-/** A HUD row: greyed-out status text followed by its tappable shortcut chips. */
-function HintRow({ text, children }: { text: string; children?: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-1.5 text-sm text-white/50">
-      <span>{text}</span>
-      {children}
-    </div>
-  );
-}
-
 const NOTE_BASE_CLASS = `pointer-events-none absolute z-20 text-[0.6rem] text-white/30`;
+const HUD_SELECT_CLASS =
+  'w-full border-white/25 bg-white/10 text-white/80 hover:bg-white/15 [&_svg]:text-white/50';
+const OFF_MIC = 'off';
 const TOUCH_QUERIES = ['(pointer: coarse)', '(any-pointer: coarse)'];
 
 function hasTouchInput(): boolean {
@@ -130,212 +87,342 @@ function useHasTouchInput(): boolean {
   return enabled;
 }
 
-function TouchButton({
-  label,
-  onClick,
-  disabled = false,
+function MicSetting({
+  devices,
+  selected,
+  summary,
+  expanded,
+  onSelect,
+  shortcut,
 }: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
+  devices: readonly MicDevice[];
+  selected: string | undefined;
+  summary: string;
+  expanded: boolean;
+  onSelect: (value: string) => void;
+  shortcut?: ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className="pointer-events-auto rounded-sm border-2 border-white/70 bg-black/10 px-2.5 py-1 text-sm text-white/90 transition-colors hover:bg-black/20 active:bg-black/30 disabled:opacity-35"
+    <HudSetting
+      icon={MicIcon}
+      label={t('settings.microphone.label')}
+      shortcut={shortcut}
+      compact={!expanded}
     >
-      {label}
-    </button>
+      {expanded ? (
+        <Select value={selected} onValueChange={onSelect}>
+          <SelectTrigger
+            size="sm"
+            aria-label={t('settings.microphone.label')}
+            className={HUD_SELECT_CLASS}
+          >
+            <SelectValue placeholder={t('settings.microphone.default')} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={OFF_MIC}>{t('common.states.off')}</SelectItem>
+            {devices.map((device) => (
+              <SelectItem key={device.deviceId} value={device.deviceId}>
+                {device.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        <HudSettingValue>{summary}</HudSettingValue>
+      )}
+    </HudSetting>
+  );
+}
+
+function MonitorSetting({
+  enabled,
+  expanded,
+  onToggle,
+  shortcut,
+}: {
+  enabled: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  shortcut?: ReactNode;
+}) {
+  const summary = t(enabled ? 'common.states.on' : 'common.states.off');
+
+  return (
+    <HudSetting
+      icon={EarIcon}
+      label={t('playback.hud.monitor')}
+      trailing={
+        expanded ? (
+          <Checkbox
+            checked={enabled}
+            onCheckedChange={onToggle}
+            aria-label={t('playback.hud.monitor')}
+            className="border-white/40 data-checked:border-white data-checked:bg-white/15 data-checked:text-white dark:data-checked:bg-white/15"
+          />
+        ) : (
+          <HudSettingValue>{summary}</HudSettingValue>
+        )
+      }
+      shortcut={shortcut}
+    />
+  );
+}
+
+function ThemeSetting({
+  themes,
+  theme,
+  videoFlavor,
+  expanded,
+  onSelect,
+  onSelectFlavor,
+  shortcut,
+  showShortcuts,
+}: {
+  themes: readonly PlaybackTheme[];
+  theme: PlaybackTheme;
+  videoFlavor: VideoFlavor;
+  expanded: boolean;
+  onSelect: (key: string) => void;
+  onSelectFlavor: (key: string) => void;
+  shortcut?: ReactNode;
+  showShortcuts: boolean;
+}) {
+  return (
+    <>
+      <HudSetting
+        icon={ImageIcon}
+        label={t('playback.playbackHud.theme')}
+        trailing={
+          expanded ? undefined : <HudSettingValue>{themeName(theme, videoFlavor)}</HudSettingValue>
+        }
+        shortcut={shortcut}
+      >
+        {expanded && (
+          <Select value={themeKey(theme)} onValueChange={onSelect}>
+            <SelectTrigger
+              size="sm"
+              aria-label={t('playback.playbackHud.theme')}
+              className={HUD_SELECT_CLASS}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {themes.map((option) => (
+                <SelectItem key={themeKey(option)} value={themeKey(option)}>
+                  {themeName(option, videoFlavor)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </HudSetting>
+
+      {expanded && isPixabayTheme(theme) && (
+        <FlavorSetting
+          flavor={videoFlavor}
+          onSelect={onSelectFlavor}
+          shortcut={showShortcuts ? <ShortcutKeys keys={['F']} /> : undefined}
+        />
+      )}
+    </>
+  );
+}
+
+function FlavorSetting({
+  flavor,
+  onSelect,
+  shortcut,
+}: {
+  flavor: VideoFlavor;
+  onSelect: (key: string) => void;
+  shortcut?: ReactNode;
+}) {
+  return (
+    <HudSetting icon={VideoIcon} label={t('playback.playbackHud.flavor')} shortcut={shortcut}>
+      <Select value={flavor} onValueChange={onSelect}>
+        <SelectTrigger
+          size="sm"
+          aria-label={t('playback.playbackHud.flavor')}
+          className={HUD_SELECT_CLASS}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {FLAVORS.map((option) => (
+            <SelectItem key={option} value={option}>
+              {videoFlavorLabel(option)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </HudSetting>
   );
 }
 
 function SettingsInfo({
-  guideVolume,
-  guideAvailable,
+  devices,
+  selectedMicId,
   micUserEnabled,
   micName,
   micMonitorUserEnabled,
-  themeIndex,
+  multiplayer,
+  themes,
+  theme,
   videoFlavor,
   showShortcuts,
+  expanded,
 }: {
-  guideVolume: number;
-  guideAvailable: boolean;
+  devices: readonly MicDevice[];
+  selectedMicId: string | null;
   micUserEnabled: boolean;
   micName: string;
   micMonitorUserEnabled: boolean;
-  themeIndex: number;
+  multiplayer: boolean;
+  themes: readonly PlaybackTheme[];
+  theme: PlaybackTheme;
   videoFlavor: VideoFlavor;
   showShortcuts: boolean;
+  expanded: boolean;
 }) {
+  const { handleToggleMic, handleToggleMicMonitor, selectMic } = usePlaybackMicActions();
+  const { selectFlavor, selectTheme } = usePlaybackThemeActions();
+
+  const changeMic = (value: string) => {
+    if (value !== OFF_MIC) {
+      if (!micUserEnabled) {
+        handleToggleMic();
+      }
+      selectMic(value);
+      return;
+    }
+    if (micUserEnabled) {
+      handleToggleMic();
+    }
+  };
+
   return (
-    <div className="flex flex-col items-end">
-      {guideAvailable && (
-        <HintText>
-          {showShortcuts
-            ? formatGuideText(guideVolume)
-            : `Guide: ${Math.round(guideVolume * 100)}%`}
-        </HintText>
+    <>
+      {!multiplayer && (
+        <MicSetting
+          devices={devices}
+          selected={micUserEnabled ? (selectedMicId ?? undefined) : OFF_MIC}
+          summary={micUserEnabled ? micName : t('common.states.off')}
+          expanded={expanded}
+          onSelect={changeMic}
+          shortcut={showShortcuts ? <ShortcutKeys keys={['M', 'N']} /> : undefined}
+        />
       )}
-      <HintText>
-        Mic: {micUserEnabled ? micName : 'OFF'}
-        {showShortcuts ? ' [M/N]' : ''}
-      </HintText>
-      <HintText>
-        Monitor: {micMonitorUserEnabled ? 'ON' : 'OFF'}
-        {showShortcuts ? ' [R]' : ''}
-      </HintText>
-      <HintText>
-        {showShortcuts
-          ? formatThemeText(themeIndex, videoFlavor)
-          : `Theme: ${themeName(themeIndex, videoFlavor)}`}
-      </HintText>
-      {showShortcuts && <HintText>[ESC] Back</HintText>}
-    </div>
+
+      <MonitorSetting
+        enabled={micMonitorUserEnabled}
+        expanded={expanded}
+        onToggle={handleToggleMicMonitor}
+        shortcut={showShortcuts ? <ShortcutKeys keys={['R']} /> : undefined}
+      />
+
+      <ThemeSetting
+        themes={themes}
+        theme={theme}
+        videoFlavor={videoFlavor}
+        expanded={expanded}
+        onSelect={selectTheme}
+        onSelectFlavor={selectFlavor}
+        shortcut={showShortcuts ? <ShortcutKeys keys={['T']} /> : undefined}
+        showShortcuts={showShortcuts}
+      />
+    </>
   );
 }
 
-function TouchControls({
-  config,
-  hasTouch,
-  position,
-  canPatchSessionSettings,
-  onGuideVolumeChange,
-  onThemeChange,
-}: {
-  config: AppConfig | null;
-  hasTouch: boolean;
-  position: PlaybackHudPosition;
-  canPatchSessionSettings: boolean;
-  onGuideVolumeChange?: (nextVolume: number) => void;
-  onThemeChange?: (nextTheme: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const { guideVolume, guideAvailable } = usePlaybackTransportState();
-  const { setGuideVolume, handlePause } = usePlaybackTransportActions();
-  const { micUserEnabled, micName, micMonitorUserEnabled } = usePlaybackMicState();
-  const { handleToggleMic, handleCycleMic, handleToggleMicMonitor } = usePlaybackMicActions();
-  const { themeIndex, videoFlavor, sourceVideoPath } = usePlaybackThemeState();
-  const { cycleTheme, cycleFlavor } = usePlaybackThemeActions();
-  const persistConfig = usePlaybackConfigPersist(config);
+const SETTINGS_VIEWS = ['collapsed', 'expanded', 'hidden'] as const;
+type SettingsView = (typeof SETTINGS_VIEWS)[number];
 
-  const setPersistedGuideVolume = useCallback(
-    (volume: number) => {
-      const next = Math.max(0, Math.min(1, volume));
-      setGuideVolume(next);
-      persistConfig({ guide_volume: next });
-      if (canPatchSessionSettings) {
-        onGuideVolumeChange?.(next);
-      }
-    },
-    [canPatchSessionSettings, onGuideVolumeChange, persistConfig, setGuideVolume],
-  );
+function parseSettingsView(value: string | null | undefined): SettingsView {
+  return SETTINGS_VIEWS.find((view) => view === value) ?? 'collapsed';
+}
 
-  const handleCycleTheme = useCallback(() => {
-    const nextTheme = nextThemeIndex(themeIndex, Boolean(sourceVideoPath));
-    cycleTheme();
-    if (canPatchSessionSettings) {
-      onThemeChange?.(nextTheme);
-    }
-  }, [canPatchSessionSettings, cycleTheme, onThemeChange, sourceVideoPath, themeIndex]);
+function nextSettingsView(view: SettingsView): SettingsView {
+  return SETTINGS_VIEWS[(SETTINGS_VIEWS.indexOf(view) + 1) % SETTINGS_VIEWS.length];
+}
 
-  if (!hasTouch) {
-    return null;
-  }
+function settingsWidthClass(showShortcuts: boolean): string {
+  return showShortcuts ? 'w-72' : 'w-56';
+}
 
-  const touchLayoutClass = position === 'bottom' ? 'mb-2 flex-col-reverse' : 'mt-2 flex-col';
+function SettingsToggle({ view, onToggle }: { view: SettingsView; onToggle: () => void }) {
+  const expanded = view === 'expanded';
 
   return (
-    <div className={`flex w-[min(18rem,80vw)] items-end gap-2 ${touchLayoutClass}`}>
-      <div className="sm:hidden">
-        <SettingsInfo
-          guideVolume={guideVolume}
-          guideAvailable={guideAvailable}
-          micUserEnabled={micUserEnabled}
-          micName={micName}
-          micMonitorUserEnabled={micMonitorUserEnabled}
-          themeIndex={themeIndex}
-          videoFlavor={videoFlavor}
-          showShortcuts={false}
+    <button
+      type="button"
+      aria-expanded={expanded}
+      title={t('playback.hud.settings')}
+      onClick={onToggle}
+      className={cn(
+        'flex items-center gap-1 self-end text-xs text-white/40 transition-colors hover:text-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3ead7]',
+        view !== 'hidden' && 'mt-1',
+      )}
+    >
+      {t('playback.hud.settings')}
+      {view === 'hidden' ? (
+        <SlidersHorizontalIcon className="size-3.5" aria-hidden="true" />
+      ) : (
+        <ChevronDownIcon
+          className={cn('size-3.5 transition-transform', expanded && 'rotate-180')}
+          aria-hidden="true"
         />
-      </div>
+      )}
+    </button>
+  );
+}
 
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        className="pointer-events-auto rounded-sm border-2 border-white/70 bg-black/10 px-2.5 py-1 text-sm text-white/90 transition-colors hover:bg-black/20 active:bg-black/30"
-      >
-        {open ? 'Hide controls' : 'Playback controls'}
-      </button>
+function HudSettings({
+  config,
+  showShortcuts,
+}: {
+  config: AppConfig | null;
+  showShortcuts: boolean;
+}) {
+  const view = parseSettingsView(config?.playback_hud_view);
+  const persistConfig = usePlaybackConfigPersist(config);
+  const { devices, selectedMicId, micUserEnabled, micName, micMonitorUserEnabled, multiplayer } =
+    usePlaybackMicState();
+  const { theme, themes, videoFlavor } = usePlaybackThemeState();
 
-      {open && (
-        <div className="grid w-full grid-cols-3 gap-2 text-center">
-          <TouchButton label="Pause" onClick={handlePause} />
-          {guideAvailable && (
-            <>
-              <TouchButton
-                label={guideVolume === 0 ? 'Guide On' : 'Guide Off'}
-                onClick={() => setPersistedGuideVolume(guideVolume > 0 ? 0 : 0.3)}
-              />
-              <TouchButton
-                label="Guide +"
-                onClick={() => setPersistedGuideVolume(guideVolume + 0.1)}
-              />
-              <TouchButton
-                label="Guide -"
-                onClick={() => setPersistedGuideVolume(guideVolume - 0.1)}
-              />
-            </>
+  return (
+    <div className="mt-2 hidden flex-col sm:flex">
+      {view !== 'hidden' && (
+        <div
+          className={cn(
+            'flex flex-col',
+            settingsWidthClass(showShortcuts),
+            view === 'expanded' ? 'gap-2' : 'gap-1',
           )}
-          <TouchButton label={micUserEnabled ? 'Mic Off' : 'Mic On'} onClick={handleToggleMic} />
-          <TouchButton label="Mic Select" onClick={handleCycleMic} />
-          <TouchButton
-            label={micMonitorUserEnabled ? 'Monitor Off' : 'Monitor On'}
-            onClick={handleToggleMicMonitor}
+        >
+          <PlaybackVolumeControl
+            config={config}
+            showShortcuts={showShortcuts}
+            expanded={view === 'expanded'}
           />
-          <TouchButton label="Theme" onClick={handleCycleTheme} />
-          <TouchButton
-            label="Flavor"
-            onClick={cycleFlavor}
-            disabled={!isPixabayTheme(themeIndex)}
+          <SettingsInfo
+            devices={devices}
+            selectedMicId={selectedMicId}
+            micUserEnabled={micUserEnabled}
+            micName={micName}
+            micMonitorUserEnabled={micMonitorUserEnabled}
+            multiplayer={multiplayer}
+            themes={themes}
+            theme={theme}
+            videoFlavor={videoFlavor}
+            showShortcuts={showShortcuts}
+            expanded={view === 'expanded'}
           />
         </div>
       )}
-    </div>
-  );
-}
-
-function VenueTicker({
-  nowPlaying,
-  upcomingQueue,
-}: {
-  nowPlaying: { title: string; artist: string };
-  upcomingQueue: JukeboxQueueItem[];
-}) {
-  return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 px-4">
-      <div className="mx-auto max-w-5xl rounded-md border border-white/20 bg-black/55 px-3 py-2 backdrop-blur-sm">
-        <p className="text-[0.65rem] uppercase tracking-[0.18em] text-white/60">Now Playing</p>
-        <p className="truncate text-sm text-white">
-          {nowPlaying.title} - {nowPlaying.artist}
-        </p>
-        {upcomingQueue.length > 0 && (
-          <div className="mt-1 border-t border-white/15 pt-1">
-            <p className="text-[0.65rem] uppercase tracking-[0.16em] text-white/55">Up Next</p>
-            <p className="truncate text-xs text-white/75">
-              {upcomingQueue
-                .map(
-                  (item, index) =>
-                    `${index + 1}. ${item.title} (${item.requested_by_display_name})`,
-                )
-                .join('   •   ')}
-            </p>
-          </div>
-        )}
-      </div>
+      <SettingsToggle
+        view={view}
+        onToggle={() => persistConfig({ playback_hud_view: nextSettingsView(view) })}
+      />
     </div>
   );
 }
@@ -357,7 +444,7 @@ function Disclaimer({
   if (noStems && micActive) {
     return (
       <DisclaimerNote position={position}>
-        Original mix is used, so pitch scoring will likely be inaccurate
+        {t('playback.playbackHud.originalMixIsUsedSoDescription')}
       </DisclaimerNote>
     );
   }
@@ -369,8 +456,8 @@ function Disclaimer({
 
   const text =
     source === 'lyrics'
-      ? 'Timing is AI-generated and may not be perfectly accurate'
-      : 'Lyrics and timing are AI-generated and may not be perfectly accurate';
+      ? t('playback.hud.aiTimingDisclaimer')
+      : t('playback.hud.aiLyricsTimingDisclaimer');
 
   return <DisclaimerNote position={position}>{text}</DisclaimerNote>;
 }
@@ -409,17 +496,109 @@ function creditPositionClass(position: PlaybackHudPosition, windowControls: bool
   return windowControls && position === 'bottom' ? 'top-12' : notePositionClass(position);
 }
 
+const scoreTextClass = (score: number | null): string =>
+  `text-sm md:text-base ${score !== null && score !== 0 ? 'text-white' : 'text-white/50'}`;
+
+function PlayerScore({
+  player,
+  players,
+}: {
+  player: PlaybackPlayerMicState;
+  players: PlaybackPlayerMicState[];
+}) {
+  return (
+    <div className="flex flex-col items-end gap-0.5">
+      <LiveStars score={player.pitchScore} size="sm" />
+      <span className={`whitespace-nowrap ${scoreTextClass(player.pitchScore)}`}>
+        {playerDisplayName(player, players)}: {player.pitchScore ?? '--'}
+      </span>
+    </div>
+  );
+}
+
+function MultiplayerScores({ players }: { players: PlaybackPlayerMicState[] }) {
+  return (
+    <div
+      className="grid justify-items-end gap-1"
+      aria-label={t('playback.playbackHud.playerScores')}
+    >
+      {players.map((player) => (
+        <div key={player.id} className="flex items-center justify-end gap-2">
+          <PlayerScore player={player} players={players} />
+          <span
+            className={`size-2 rounded-full ${playerColorOption(player.color).className}`}
+            aria-hidden="true"
+          />
+          <span className="sr-only">
+            {t(
+              player.micReady
+                ? 'playback.hud.microphoneReady'
+                : 'playback.hud.microphoneUnavailable',
+            )}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const KARAOKE_JOIN_INTENT_KEY = 'nightingale.karaoke.join-intent';
+
+function isHostBoothIntentActive(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    const raw = window.localStorage.getItem(KARAOKE_JOIN_INTENT_KEY);
+    if (!raw) {
+      return false;
+    }
+    const parsed = JSON.parse(raw) as { asHost?: unknown };
+    return parsed.asHost === true;
+  } catch {
+    return false;
+  }
+}
+
+function VenueTicker({
+  nowPlaying,
+  upcomingQueue,
+}: {
+  nowPlaying: { title: string; artist: string };
+  upcomingQueue: JukeboxQueueItem[];
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 px-4">
+      <div className="mx-auto max-w-5xl rounded-md border border-white/20 bg-black/55 px-3 py-2 backdrop-blur-sm">
+        <p className="text-[0.65rem] uppercase tracking-[0.18em] text-white/60">Now Playing</p>
+        <p className="truncate text-sm text-white">
+          {nowPlaying.title} - {nowPlaying.artist}
+        </p>
+        {upcomingQueue.length > 0 && (
+          <div className="mt-1 border-t border-white/15 pt-1">
+            <p className="text-[0.65rem] uppercase tracking-[0.16em] text-white/55">Up Next</p>
+            <p className="truncate text-xs text-white/75">
+              {upcomingQueue
+                .map(
+                  (item, index) =>
+                    `${index + 1}. ${item.title} (${item.requested_by_display_name})`,
+                )
+                .join('   •   ')}
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 type PlaybackHudProps = {
   title: string;
   artist: string;
   config: AppConfig | null;
   position?: PlaybackHudPosition;
   windowControls?: boolean;
-  liteMode?: boolean;
   karaokeQueue?: JukeboxQueueItem[];
-  canPatchSessionSettings?: boolean;
-  onGuideVolumeChange?: (nextVolume: number) => void;
-  onThemeChange?: (nextTheme: number) => void;
 };
 
 function PlaybackHudImpl({
@@ -428,91 +607,43 @@ function PlaybackHudImpl({
   config,
   position = 'top',
   windowControls = false,
-  liteMode = false,
   karaokeQueue = [],
-  canPatchSessionSettings = false,
-  onGuideVolumeChange,
-  onThemeChange,
 }: PlaybackHudProps) {
-  const { duration, guideVolume, guideAvailable, paused } = usePlaybackTransportState();
-  const { subscribe, getCurrentTime, handlePause, handleContinue, handleExit, setGuideVolume } =
+  useTranslation();
+  const { duration, guideAvailable, paused } = usePlaybackTransportState();
+  const { subscribe, getCurrentTime, handlePause, handleContinue, handleExit } =
     usePlaybackTransportActions();
-  const { themeIndex, videoFlavor, sourceVideoPath } = usePlaybackThemeState();
-  const { cycleTheme } = usePlaybackThemeActions();
-  const {
-    hasSegments,
-    firstSegmentStart,
-    lastSegmentEnd,
-    introSkipLeadSec,
-    segments,
-    transcriptSource,
-  } = usePlaybackTranscriptState();
-  const { handleSkipIntro, handleSkipOutro } = usePlaybackTranscriptActions();
-  const { handleToggleMicMonitor } = usePlaybackMicActions();
-  const { pitchScore, micUserEnabled, micName, micMonitorUserEnabled } = usePlaybackMicState();
-  const persistConfig = usePlaybackConfigPersist(config);
-  const hasTouch = useHasTouchInput();
-
-  const applyGuideVolume = useCallback(
-    (next: number) => {
-      if (!guideAvailable) {
-        return;
-      }
-      const clamped = Math.max(0, Math.min(1, next));
-      setGuideVolume(clamped);
-      persistConfig({ guide_volume: clamped });
-      if (canPatchSessionSettings) {
-        onGuideVolumeChange?.(clamped);
-      }
-    },
-    [canPatchSessionSettings, guideAvailable, onGuideVolumeChange, persistConfig, setGuideVolume],
-  );
-
-  const handleToggleGuide = useCallback(() => {
-    applyGuideVolume(guideVolume > 0 ? 0 : 0.3);
-  }, [applyGuideVolume, guideVolume]);
-
-  const handleIncreaseGuide = useCallback(() => {
-    applyGuideVolume(guideVolume + 0.1);
-  }, [applyGuideVolume, guideVolume]);
-
-  const handleDecreaseGuide = useCallback(() => {
-    applyGuideVolume(guideVolume - 0.1);
-  }, [applyGuideVolume, guideVolume]);
-
-  const handleBack = useCallback(() => {
-    if (paused) {
-      handleContinue();
-    } else {
-      handlePause();
-    }
-  }, [paused, handlePause, handleContinue]);
-
+  const upcomingQueue = karaokeQueue.slice(0, 4);
+  const showExitHostButton = isHostBoothIntentActive();
   const handleExitHost = useCallback(() => {
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(KARAOKE_JOIN_INTENT_KEY);
     }
     handleExit();
   }, [handleExit]);
+  const { theme, themes, videoFlavor } = usePlaybackThemeState();
+  const { firstSegmentStart, lastSegmentEnd, introSkipLeadSec, segments, transcriptSource } =
+    usePlaybackTranscriptState();
+  const { handleSkipIntro, handleSkipOutro } = usePlaybackTranscriptActions();
+  const {
+    devices,
+    selectedMicId,
+    pitchScore,
+    micUserEnabled,
+    micName,
+    micMonitorUserEnabled,
+    multiplayer,
+    players,
+  } = usePlaybackMicState();
 
-  const handleCycleTheme = useCallback(() => {
-    const nextTheme = nextThemeIndex(themeIndex, Boolean(sourceVideoPath));
-    cycleTheme();
-    if (canPatchSessionSettings) {
-      onThemeChange?.(nextTheme);
-    }
-  }, [canPatchSessionSettings, cycleTheme, onThemeChange, sourceVideoPath, themeIndex]);
-
-  const lastSecondRef = useRef(-1);
-  const timerRef = useRef<HTMLParagraphElement>(null);
   const skipIntroRef = useRef<HTMLButtonElement>(null);
   const skipOutroRef = useRef<HTMLButtonElement>(null);
   const gapCaptionRef = useRef<HTMLOutputElement>(null);
   const gapHintRef = useRef(0);
 
-  const showPixabayCredit = isPixabayTheme(themeIndex);
-  const upcomingQueue = liteMode ? [] : karaokeQueue.slice(0, 4);
-  const showExitHostButton = isHostBoothIntentActive();
+  const showPixabayCredit = isPixabayTheme(theme);
+  const hasTouch = useHasTouchInput();
+  const showShortcuts = !hasTouch;
 
   // Update playback text without triggering React renders every frame.
   useEffect(() => {
@@ -537,64 +668,43 @@ function PlaybackHudImpl({
     };
 
     gapHintRef.current = 0;
-    if (timerRef.current) {
-      timerRef.current.textContent = `${formatTime(getCurrentTime())} / ${formatTime(duration)}`;
-    }
     updateGapCaption(getCurrentTime());
 
     return subscribe((time) => {
-      const sec = Math.floor(time);
-      if (sec !== lastSecondRef.current) {
-        lastSecondRef.current = sec;
-        if (timerRef.current) {
-          timerRef.current.textContent = `${formatTime(time)} / ${formatTime(duration)}`;
-        }
-      }
-
       if (skipIntroRef.current) {
         skipIntroRef.current.style.display =
-          hasSegments && time < firstSegmentStart - introSkipLeadSec ? '' : 'none';
+          time < firstSegmentStart - introSkipLeadSec ? '' : 'none';
       }
       if (skipOutroRef.current) {
-        skipOutroRef.current.style.display = hasSegments && time > lastSegmentEnd + 1 ? '' : 'none';
+        skipOutroRef.current.style.display = time > lastSegmentEnd + 1 ? '' : 'none';
       }
       updateGapCaption(time);
     });
-  }, [
-    subscribe,
-    getCurrentTime,
-    duration,
-    hasSegments,
-    firstSegmentStart,
-    introSkipLeadSec,
-    lastSegmentEnd,
-    segments,
-  ]);
+  }, [subscribe, getCurrentTime, firstSegmentStart, introSkipLeadSec, lastSegmentEnd, segments]);
 
   const hudPosition = hudPositionClass(position);
   const rightHudOffset = windowControlsOffsetClass(position, windowControls);
-  const hudFlowClass = position === 'bottom' ? 'flex-col-reverse' : 'flex-col';
+  const rightHudFlowClass = position === 'bottom' ? 'flex-col-reverse' : 'flex-col';
   const skipButtonsClass = position === 'bottom' ? 'mb-2' : 'mt-2';
-  const scoreClass =
-    typeof pitchScore === 'number' && pitchScore !== 0 ? 'text-white' : 'text-white/50';
 
   return (
     <>
       <div
         className={`pointer-events-auto absolute inset-x-0 z-20 flex justify-between gap-3 px-3 md:px-4 ${hudPosition}`}
       >
-        <div
-          className={`flex min-w-0 max-w-[58%] overflow-hidden sm:max-w-[34%] lg:max-w-[40%] ${hudFlowClass}`}
-        >
+        <div className="flex w-[70vw] min-w-0 max-w-80 flex-col sm:max-w-[48%] lg:max-w-96">
           <h1 className="line-clamp-2 [overflow-wrap:anywhere] text-base leading-tight text-white md:text-[1.375rem]">
             {title}
           </h1>
           <p className="line-clamp-1 [overflow-wrap:anywhere] text-sm text-white/70 md:text-base">
             {artist}
           </p>
-          <p ref={timerRef} className="text-sm text-white/70 md:text-base">
-            0:00 / {formatTime(duration)}
-          </p>
+          <PlaybackTransportControls
+            duration={duration}
+            segments={segments}
+            paused={paused}
+            onTogglePlay={paused ? handleContinue : handlePause}
+          />
           <output
             ref={gapCaptionRef}
             aria-live="polite"
@@ -602,24 +712,20 @@ function PlaybackHudImpl({
             style={{ display: 'none' }}
           />
           <div className={`flex gap-2 ${skipButtonsClass}`}>
-            <SkipButton ref={skipIntroRef} label="Skip Intro" onClick={handleSkipIntro} />
-            <SkipButton ref={skipOutroRef} label="Skip Outro" onClick={handleSkipOutro} />
+            <SkipButton
+              ref={skipIntroRef}
+              label={t('playback.playbackHud.skipIntro')}
+              onClick={handleSkipIntro}
+            />
+            <SkipButton
+              ref={skipOutroRef}
+              label={t('playback.playbackHud.skipOutro')}
+              onClick={handleSkipOutro}
+            />
           </div>
-          {upcomingQueue.length > 0 && (
-            <div className="mt-3 max-w-md rounded-md border border-white/20 bg-black/35 p-2">
-              <p className="text-xs font-medium text-white/70">Up next</p>
-              <div className="mt-1 space-y-1">
-                {upcomingQueue.map((item, index) => (
-                  <p key={item.id} className="truncate text-xs text-white/75">
-                    {index + 1}. {item.title} - {item.requested_by_display_name}
-                  </p>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
 
-        <div className={`flex min-w-0 items-end ${hudFlowClass} ${rightHudOffset}`}>
+        <div className={`flex min-w-0 items-end ${rightHudFlowClass} ${rightHudOffset}`}>
           {showExitHostButton && (
             <button
               type="button"
@@ -629,66 +735,38 @@ function PlaybackHudImpl({
               Exit Host
             </button>
           )}
-          <div className={`text-base md:text-lg ${scoreClass}`}>Score: {pitchScore ?? '--'}</div>
-          {liteMode ? (
-            <>
-              <HintRow text={`Monitor: ${micMonitorUserEnabled ? 'ON' : 'OFF'}`}>
-                <KeyChip
-                  label="R"
-                  ariaLabel="Toggle mic monitor"
-                  onClick={handleToggleMicMonitor}
-                />
-              </HintRow>
-              {guideAvailable && (
-                <HintRow text={formatGuideText(guideVolume).replace(' [G +/-]', '')}>
-                  <KeyChip label="G" ariaLabel="Toggle guide vocals" onClick={handleToggleGuide} />
-                  <KeyChip
-                    label="+"
-                    ariaLabel="Increase guide volume"
-                    onClick={handleIncreaseGuide}
-                  />
-                  <KeyChip
-                    label="−"
-                    ariaLabel="Decrease guide volume"
-                    onClick={handleDecreaseGuide}
-                  />
-                </HintRow>
-              )}
-              <HintRow text={`Theme: ${themeName(themeIndex, videoFlavor)}`}>
-                <KeyChip label="T" ariaLabel="Cycle theme" onClick={handleCycleTheme} />
-              </HintRow>
-              <HintRow text="Back">
-                <KeyChip label="ESC" ariaLabel="Back" onClick={handleBack} />
-              </HintRow>
-            </>
-          ) : (
-            <>
-              <div className="hidden sm:block">
-                <SettingsInfo
-                  guideVolume={guideVolume}
-                  guideAvailable={guideAvailable}
-                  micUserEnabled={micUserEnabled}
-                  micName={micName}
-                  micMonitorUserEnabled={micMonitorUserEnabled}
-                  themeIndex={themeIndex}
-                  videoFlavor={videoFlavor}
-                  showShortcuts={!hasTouch}
-                />
+          <div className={`flex ${rightHudFlowClass}`}>
+            {multiplayer ? (
+              <MultiplayerScores players={players} />
+            ) : (
+              <div className="flex flex-col items-end gap-0.5">
+                <LiveStars score={pitchScore} />
+                <div className={scoreTextClass(pitchScore)}>{pitchScore ?? '--'}</div>
               </div>
-              <TouchControls
-                config={config}
-                hasTouch={hasTouch}
-                position={position}
-                canPatchSessionSettings={canPatchSessionSettings}
-                onGuideVolumeChange={onGuideVolumeChange}
-                onThemeChange={onThemeChange}
-              />
-            </>
-          )}
+            )}
+            <div className="my-1.5 hidden h-px w-full bg-white/20 sm:block" aria-hidden="true" />
+          </div>
+          <HudSettings config={config} showShortcuts={showShortcuts} />
+          <div className="mt-2 flex w-[min(14rem,80vw)] flex-col gap-2 sm:hidden">
+            <PlaybackVolumeControl config={config} showShortcuts={false} expanded />
+            <SettingsInfo
+              devices={devices}
+              selectedMicId={selectedMicId}
+              micUserEnabled={micUserEnabled}
+              micName={micName}
+              micMonitorUserEnabled={micMonitorUserEnabled}
+              multiplayer={multiplayer}
+              themes={themes}
+              theme={theme}
+              videoFlavor={videoFlavor}
+              showShortcuts={false}
+              expanded
+            />
+          </div>
         </div>
       </div>
 
-      {!liteMode && position !== 'bottom' && (
+      {position !== 'bottom' && (
         <VenueTicker nowPlaying={{ title, artist }} upcomingQueue={upcomingQueue} />
       )}
 
@@ -696,7 +774,7 @@ function PlaybackHudImpl({
         <p
           className={`${NOTE_BASE_CLASS} ${creditPositionClass(position, windowControls)} right-4`}
         >
-          Videos by Pixabay
+          {t('playback.playbackHud.videosByPixabay')}
         </p>
       )}
 

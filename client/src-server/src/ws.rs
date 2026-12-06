@@ -7,12 +7,12 @@ use axum::{
 };
 use futures_util::{sink::SinkExt, stream::StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::events::EventEnvelope;
 use crate::jukebox::{
-    ClientId, JukeboxParticipant, JukeboxQueueItem, JukeboxRole, JukeboxState, next_client_id,
-    now_ms,
+    next_client_id, now_ms, ClientId, JukeboxParticipant, JukeboxQueueItem, JukeboxRole,
+    JukeboxState,
 };
 use crate::state::AppState;
 
@@ -333,7 +333,12 @@ async fn handle_client_message(state: &AppState, client_id: ClientId, raw: &str)
         } => {
             let display_name = display_name.trim();
             if display_name.is_empty() {
-                state.events.emit("jukebox.deny", &DenyMessage { reason: "name-required" });
+                state.events.emit(
+                    "jukebox.deny",
+                    &DenyMessage {
+                        reason: "name-required",
+                    },
+                );
                 return;
             }
 
@@ -419,10 +424,9 @@ async fn handle_client_message(state: &AppState, client_id: ClientId, raw: &str)
 
                     let incoming_identity = queue_identity(&song);
                     if let Some(identity) = incoming_identity {
-                        let exists = s
-                            .queue
-                            .iter()
-                            .any(|item| queue_identity(&item.song).as_deref() == Some(identity.as_str()));
+                        let exists = s.queue.iter().any(|item| {
+                            queue_identity(&item.song).as_deref() == Some(identity.as_str())
+                        });
                         if exists {
                             return;
                         }
@@ -494,8 +498,9 @@ async fn handle_client_message(state: &AppState, client_id: ClientId, raw: &str)
                         s.queue.retain(|item| item.id != id);
                         return;
                     }
-                    s.queue
-                        .retain(|item| !(item.id == id && item.requested_by_client_id == client_id));
+                    s.queue.retain(|item| {
+                        !(item.id == id && item.requested_by_client_id == client_id)
+                    });
                 })
                 .await;
             broadcast_jukebox(state, &next);

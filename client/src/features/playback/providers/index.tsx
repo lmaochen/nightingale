@@ -5,10 +5,12 @@
 
 import type { ReactNode } from 'react';
 
+import type { PlaybackPlayer } from '@/bridge/playback-session';
 import type { AppConfig } from '@/types/AppConfig';
 import type { Song } from '@/types/Song';
 
 import { PlaybackMicProvider } from './playback-mic-context';
+import { PlaybackStartupProvider } from './playback-startup-provider';
 import { PlaybackThemeProvider } from './playback-theme-context';
 import { PlaybackTranscriptProvider } from './playback-transcript-context';
 import { PlaybackTransportProvider } from './playback-transport-context';
@@ -16,22 +18,29 @@ import { PlaybackTransportProvider } from './playback-transport-context';
 type PlaybackProvidersProps = {
   song: Song;
   config: AppConfig | null;
+  players?: readonly PlaybackPlayer[];
   children: ReactNode;
 };
 
-export function PlaybackProviders({ song, config, children }: PlaybackProvidersProps) {
+const decodeSettings = (config: AppConfig | null) => ({
+  performanceMode: config?.playback_performance_mode ?? false,
+  stickyPredecode: config?.playback_sticky_predecode ?? false,
+  fastStartInstrumentalFirst: config?.playback_fast_start_instrumental_first ?? false,
+});
+
+const transportSettings = (config: AppConfig | null) => ({
+  initialGuideVolume: config?.guide_volume ?? 0.3,
+  initialMasterVolume: config?.master_volume ?? 1,
+  ...decodeSettings(config),
+});
+
+export function PlaybackProviders({ song, config, players, children }: PlaybackProvidersProps) {
   return (
-    <PlaybackTransportProvider
-      fileHash={song.file_hash}
-      initialGuideVolume={config?.guide_volume ?? 0.3}
-      performanceMode={config?.playback_performance_mode ?? false}
-      stickyPredecode={config?.playback_sticky_predecode ?? false}
-      fastStartInstrumentalFirst={config?.playback_fast_start_instrumental_first ?? false}
-    >
+    <PlaybackTransportProvider fileHash={song.file_hash} {...transportSettings(config)}>
       <PlaybackThemeProvider song={song} config={config}>
-        <PlaybackMicProvider config={config}>
+        <PlaybackMicProvider config={config} players={players}>
           <PlaybackTranscriptProvider fileHash={song.file_hash}>
-            {children}
+            <PlaybackStartupProvider>{children}</PlaybackStartupProvider>
           </PlaybackTranscriptProvider>
         </PlaybackMicProvider>
       </PlaybackThemeProvider>
@@ -47,6 +56,8 @@ export {
   type PlaybackTransportState,
 } from './playback-transport-context';
 
+export { PlaybackStartupProvider } from './playback-startup-provider';
+
 export {
   PlaybackThemeProvider,
   usePlaybackThemeActions,
@@ -61,6 +72,7 @@ export {
   usePlaybackMicState,
   type PlaybackMicActions,
   type PlaybackMicState,
+  type PlaybackPlayerMicState,
 } from './playback-mic-context';
 
 export {

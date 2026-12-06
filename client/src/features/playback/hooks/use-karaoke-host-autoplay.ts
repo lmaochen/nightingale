@@ -130,6 +130,8 @@ export function useKaraokeHostAutoplay() {
           status: null,
           transcript_source: null,
           search: null,
+          genre: null,
+          folder: null,
         },
         sort: null,
         skip: 0,

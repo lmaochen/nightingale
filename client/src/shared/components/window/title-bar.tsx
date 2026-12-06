@@ -1,16 +1,38 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { MinusIcon, SquareIcon, XIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
 
 import { loadConfig, saveConfig } from '@/bridge/config';
-import { isFullScreen as tauriIsFullScreen, setFullScreen } from '@/bridge/fullScreen';
+import {
+  FULLSCREEN_CHANGE_EVENT,
+  isFullScreen as tauriIsFullScreen,
+  setFullScreen,
+} from '@/bridge/fullScreen';
 import { isSessionPlayback } from '@/bridge/playback-session';
 import { isTauri } from '@/bridge/runtime';
 import { minimizeWindow, triggerFrontendReady, windowImmersive } from '@/bridge/window';
+import { t } from '@/i18n';
 
 export function TauriAppShell({ children }: { children: React.ReactNode }) {
+  const [fullscreen, setFullscreen] = useState(false);
+
   useEffect(() => {
-    void triggerFrontendReady();
+    if (!isTauri) {
+      return undefined;
+    }
+
+    const refreshFullscreen = () => {
+      void windowImmersive()
+        .then(setFullscreen)
+        .catch(() => undefined);
+    };
+
+    void triggerFrontendReady().catch(() => undefined);
+    refreshFullscreen();
+    window.addEventListener(FULLSCREEN_CHANGE_EVENT, refreshFullscreen);
+
+    return () => window.removeEventListener(FULLSCREEN_CHANGE_EVENT, refreshFullscreen);
   }, []);
 
   useEffect(() => {
@@ -29,7 +51,7 @@ export function TauriAppShell({ children }: { children: React.ReactNode }) {
         return;
       }
       event.preventDefault();
-      void toggleFullscreen();
+      void toggleFullscreen().catch(() => undefined);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -42,64 +64,27 @@ export function TauriAppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-svh min-h-0 flex-col">
-      <TitleBar />
+      <TitleBar fullscreen={fullscreen} />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     </div>
   );
 }
 
-function TitleBar() {
-  const [fullscreen, setFullscreen] = useState(false);
+function TitleBar({ fullscreen }: { fullscreen: boolean }) {
+  const { pathname } = useLocation();
   const sessionPlayback = isSessionPlayback();
+  const playbackRoute = pathname === '/playback';
+  const chromeHidden = fullscreen || playbackRoute;
 
   useEffect(() => {
-    const win = getCurrentWindow();
-
-    const sync = async () => {
-      setFullscreen(await windowImmersive());
-    };
-
-    void sync();
-
-    let unlistenResize: (() => void) | undefined;
-    let unlistenFocus: (() => void) | undefined;
-
-    void win
-      .onResized(() => {
-        void sync();
-      })
-      .then((fn) => {
-        unlistenResize = fn;
-        return undefined;
-      });
-
-    void win
-      .onFocusChanged(() => {
-        void sync();
-      })
-      .then((fn) => {
-        unlistenFocus = fn;
-        return undefined;
-      });
-
-    return () => {
-      unlistenResize?.();
-      unlistenFocus?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.style.setProperty(
-      '--titlebar-offset',
-      fullscreen || sessionPlayback ? '0px' : '2rem',
-    );
+    document.documentElement.style.setProperty('--titlebar-offset', chromeHidden ? '0px' : '2rem');
 
     return () => {
       document.documentElement.style.removeProperty('--titlebar-offset');
     };
-  }, [fullscreen, sessionPlayback]);
+  }, [chromeHidden]);
 
-  if (fullscreen) {
+  if (fullscreen || (playbackRoute && !sessionPlayback)) {
     return null;
   }
 
@@ -111,13 +96,13 @@ function TitleBar() {
         <div
           className="h-full w-12 cursor-move border-r border-border"
           aria-hidden
-          title="Drag playback window"
+          title={t('shared.window.titleBar.dragPlaybackWindow')}
           onMouseDown={() => void win.startDragging()}
         />
         <button
           type="button"
           className="inline-flex size-7 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-          aria-label="Minimize"
+          aria-label={t('shared.window.titleBar.minimize')}
           onClick={() => void minimizeWindow()}
         >
           <MinusIcon className="size-3.5" strokeWidth={2} />
@@ -125,7 +110,7 @@ function TitleBar() {
         <button
           type="button"
           className="inline-flex size-7 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-          aria-label="Maximize"
+          aria-label={t('shared.window.titleBar.maximize')}
           onClick={() => void win.toggleMaximize()}
         >
           <SquareIcon className="size-3" strokeWidth={2} />
@@ -133,7 +118,7 @@ function TitleBar() {
         <button
           type="button"
           className="inline-flex size-7 items-center justify-center text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
-          aria-label="Close"
+          aria-label={t('common.actions.close')}
           onClick={() => void win.close()}
         >
           <XIcon className="size-3.5" strokeWidth={2} />
@@ -143,7 +128,7 @@ function TitleBar() {
   }
 
   return (
-    <header className="flex h-8 shrink-0 select-none items-stretch border-b border-border bg-background">
+    <header className="pointer-events-auto flex h-8 shrink-0 select-none items-stretch border-b border-border bg-background">
       <div
         className="min-h-0 min-w-0 flex-1"
         aria-hidden
@@ -153,7 +138,7 @@ function TitleBar() {
         <button
           type="button"
           className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-          aria-label="Minimize"
+          aria-label={t('shared.window.titleBar.minimize')}
           onClick={() => void minimizeWindow()}
         >
           <MinusIcon className="size-3.5" strokeWidth={2} />
@@ -161,7 +146,7 @@ function TitleBar() {
         <button
           type="button"
           className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-          aria-label="Maximize"
+          aria-label={t('shared.window.titleBar.maximize')}
           onClick={() => void win.toggleMaximize()}
         >
           <SquareIcon className="size-3" strokeWidth={2} />
@@ -169,7 +154,7 @@ function TitleBar() {
         <button
           type="button"
           className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
-          aria-label="Close"
+          aria-label={t('common.actions.close')}
           onClick={() => void win.close()}
         >
           <XIcon className="size-3.5" strokeWidth={2} />

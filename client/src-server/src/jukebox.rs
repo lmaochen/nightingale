@@ -45,13 +45,13 @@ pub(crate) struct JukeboxState {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum JukeboxRole {
+pub(crate) enum JukeboxRole {
     Host,
     Guest,
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct JukeboxParticipant {
+pub(crate) struct JukeboxParticipant {
     pub client_id: ClientId,
     pub display_name: String,
     pub role: JukeboxRole,
@@ -59,7 +59,7 @@ pub struct JukeboxParticipant {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct JukeboxQueueItem {
+pub(crate) struct JukeboxQueueItem {
     pub id: u64,
     pub title: String,
     pub artist: String,
@@ -70,7 +70,7 @@ pub struct JukeboxQueueItem {
 }
 
 impl JukeboxState {
-    pub fn new(
+    pub(crate) fn new(
         karaoke_enabled: bool,
         session_pin: String,
         allow_guest_controls: bool,
@@ -147,7 +147,7 @@ impl JukeboxStore {
     }
 }
 
-pub fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

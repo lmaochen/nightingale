@@ -9,9 +9,8 @@
 //!    handed to the renderer through the same init-script channel as
 //!    `__NIGHTINGALE_APP_CONFIG__`, and never logged.
 //!  - The local-file route (`/s/<token>/local/<urlencoded-path>`) resolves the
-//!    requested path against an allowed-roots list (data dir, default
-//!    nightingale dir, configured library folder) and refuses anything
-//!    outside.
+//!    requested path against [`local_media_roots`] — the same list the
+//!    self-hosted media routes use — and refuses anything outside.
 //!  - The provider-neutral proxy route (`/s/<token>/remote/<file_hash>`)
 //!    looks up the active source server-side, opens an authenticated stream,
 //!    and proxies bytes. **Provider credentials never appear in a URL or log
@@ -178,6 +177,16 @@ fn handle_local_file(request: Request, path_segment: &str) {
         .map(|d| d.into_owned())
         .unwrap_or_else(|_| path_segment.to_string());
 
+    if let Some(rest) = decoded.strip_prefix("nge://") {
+        match rest.split_once('/') {
+            Some((file_hash, entry_name)) => serve_nge_entry(request, file_hash, entry_name),
+            None => {
+                let _ = request.respond(with_cors(bad_request("malformed nge url")));
+            }
+        }
+        return;
+    }
+
     let cleaned = if cfg!(windows)
         && decoded
             .get(1..3)
@@ -199,7 +208,7 @@ fn handle_local_file(request: Request, path_segment: &str) {
 
 fn resolve_within_allowed_roots(input: &Path) -> Option<PathBuf> {
     let canonical_input = std::fs::canonicalize(input).ok()?;
-    for root in allowed_roots() {
+    for root in local_media_roots() {
         let Ok(canon_root) = std::fs::canonicalize(&root) else {
             continue;
         };
@@ -210,17 +219,66 @@ fn resolve_within_allowed_roots(input: &Path) -> Option<PathBuf> {
     None
 }
 
-fn allowed_roots() -> Vec<PathBuf> {
+/// Directories a local-file media request may resolve into. The desktop
+/// server's `/local/` route and the self-hosted `/api/asset` and `/media`
+/// routes all check against this one list, so the media routes cannot drift
+/// apart on which folders they serve. Album art uses this route too, avoiding
+/// custom-protocol cross-origin restrictions in desktop webviews.
+///
+/// The songs and videos caches default to subfolders of the data folder, but
+/// `cache_paths` in the config relocates each one independently, so a
+/// relocated cache sits outside every other root and needs its own entry.
+/// Nothing under the model or vendor caches is requested through these media
+/// routes, so they are not listed.
+pub fn local_media_roots() -> Vec<PathBuf> {
     let config = AppConfig::load();
     let mut roots = vec![
         crate::cache::nightingale_dir(),
+        // Default location, kept even when `data_path` points elsewhere.
         crate::cache::default_nightingale_dir(),
         config.effective_data_path(),
+        // Stems, transcripts, lyrics, covers, key/tempo variants, and
+        // transcoded source video.
+        crate::cache::songs_cache_dir(),
+        // Downloaded background videos.
+        crate::cache::videos_dir(),
     ];
+    // Folder-library songs are streamed from wherever they were scanned.
     if let Some(LibrarySource::Folder { path }) = config.library_source.as_ref() {
         roots.push(path.clone());
     }
     roots
+}
+
+/// True for the only local files the LAN phone page may fetch: a cover image
+/// from the songs cache, or one inside the folder library. Images only, and
+/// never the data folder, so a pairing token cannot read configs, the secret
+/// seed, cached stems, or the music itself.
+pub fn is_cover_art_path(input: &Path) -> bool {
+    let Ok(canonical) = std::fs::canonicalize(input) else {
+        return false;
+    };
+    let image = canonical
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .is_some_and(|extension| matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp"));
+    if !image {
+        return false;
+    }
+
+    if std::fs::canonicalize(crate::cache::songs_cache_dir())
+        .is_ok_and(|root| canonical.starts_with(root))
+    {
+        return true;
+    }
+
+    match AppConfig::load().library_source {
+        Some(LibrarySource::Folder { path }) => {
+            std::fs::canonicalize(path).is_ok_and(|root| canonical.starts_with(root))
+        }
+        _ => false,
+    }
 }
 
 fn serve_file(request: Request, file_path: &Path) {
@@ -246,9 +304,16 @@ fn serve_file(request: Request, file_path: &Path) {
         return;
     };
 
-    let range_val = request_header(&request, "Range");
+    let byte_range = request_header(&request, "Range")
+        .as_deref()
+        .map_or(ByteRange::Full, |value| parse_range(value, file_len));
 
-    if let Some((start, end)) = range_val.as_deref().and_then(|r| parse_range(r, file_len)) {
+    if let ByteRange::Unsatisfiable = byte_range {
+        let _ = request.respond(with_cors(unsatisfiable(file_len)));
+        return;
+    }
+
+    if let ByteRange::Partial { start, end } = byte_range {
         let mut file = match std::fs::File::open(file_path) {
             Ok(f) => f,
             Err(_) => {
@@ -293,6 +358,109 @@ fn serve_file(request: Request, file_path: &Path) {
     }
 }
 
+fn serve_nge_entry(request: Request, file_hash: &str, entry_name: &str) {
+    let Some(file_hash) = sanitize_file_hash(file_hash) else {
+        let _ = request.respond(with_cors(bad_request("invalid file hash")));
+        return;
+    };
+    let Some(entry_name) = sanitize_entry_name(entry_name) else {
+        let _ = request.respond(with_cors(bad_request("invalid entry name")));
+        return;
+    };
+
+    let region = match crate::nge_format::resolve_entry_region(&file_hash, &entry_name) {
+        Ok(Some(region)) => region,
+        Ok(None) => {
+            let _ = request.respond(with_cors(not_found("song not found")));
+            return;
+        }
+        Err(e) => {
+            warn!("[media_server] nge read failed for {file_hash}/{entry_name}: {e}");
+            let _ = request.respond(with_cors(server_error("nge read")));
+            return;
+        }
+    };
+
+    let mime = mime_for_path(Path::new(&entry_name));
+    serve_file_region(request, &region.path, region.offset, region.length, mime);
+}
+
+fn sanitize_entry_name(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 64 {
+        return None;
+    }
+    if raw
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+fn serve_file_region(request: Request, path: &Path, offset: u64, total: u64, mime: &str) {
+    let range = request_header(&request, "Range")
+        .as_deref()
+        .map_or(ByteRange::Full, |value| parse_range(value, total));
+    let (status, start, end, length) = match range {
+        ByteRange::Partial { start, end } => (StatusCode(206), start, Some(end), end - start + 1),
+        ByteRange::Full => (StatusCode(200), 0, None, total),
+        ByteRange::Unsatisfiable => {
+            let _ = request.respond(with_cors(unsatisfiable(total)));
+            return;
+        }
+    };
+    let Some(position) = offset.checked_add(start) else {
+        let _ = request.respond(with_cors(server_error("nge range")));
+        return;
+    };
+    let Ok(data_length) = usize::try_from(length) else {
+        let _ = request.respond(with_cors(server_error("nge length")));
+        return;
+    };
+
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(_) => {
+            let _ = request.respond(with_cors(not_found("song not found")));
+            return;
+        }
+    };
+    if file.seek(SeekFrom::Start(position)).is_err() {
+        let _ = request.respond(with_cors(server_error("nge seek")));
+        return;
+    }
+
+    let mut response = Response::new(
+        status,
+        Vec::new(),
+        file.take(length),
+        Some(data_length),
+        None,
+    );
+    for (name, value) in [
+        ("Content-Type", mime),
+        ("Accept-Ranges", "bytes"),
+        ("X-Content-Type-Options", "nosniff"),
+    ] {
+        let Some(value) = header(name, value) else {
+            let _ = request.respond(with_cors(server_error("nge headers")));
+            return;
+        };
+        response.add_header(value);
+    }
+    if let Some(end) = end {
+        let Some(content_range) = header("Content-Range", format!("bytes {start}-{end}/{total}"))
+        else {
+            let _ = request.respond(with_cors(server_error("content range")));
+            return;
+        };
+        response.add_header(content_range);
+    }
+    let _ = request.respond(with_cors(response));
+}
+
 fn mime_for_path(path: &Path) -> &'static str {
     let ext = path
         .extension()
@@ -308,28 +476,72 @@ fn mime_for_path(path: &Path) -> &'static str {
         "mp4" => "video/mp4",
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "json" => "application/json",
         _ => "application/octet-stream",
     }
 }
 
-fn parse_range(range_header: &str, file_len: u64) -> Option<(u64, u64)> {
-    let spec = range_header.strip_prefix("bytes=")?;
+/// Outcome of a `Range` header. A malformed or multi-part header is ignored
+/// (serving the full body is legal per RFC 9110); a valid range that starts
+/// past the end must answer `416`.
+#[derive(Clone, Copy)]
+enum ByteRange {
+    Full,
+    Partial { start: u64, end: u64 },
+    Unsatisfiable,
+}
+
+fn parse_range(range_header: &str, file_len: u64) -> ByteRange {
+    if file_len == 0 {
+        return ByteRange::Full;
+    }
+
+    let Some(spec) = range_header.strip_prefix("bytes=") else {
+        return ByteRange::Full;
+    };
     let mut parts = spec.splitn(2, '-');
     let start_str = parts.next().unwrap_or("");
     let end_str = parts.next().unwrap_or("");
+    let last = file_len - 1;
 
     if start_str.is_empty() {
-        let suffix: u64 = end_str.parse().ok()?;
-        Some((file_len.saturating_sub(suffix), file_len.saturating_sub(1)))
-    } else {
-        let start: u64 = start_str.parse().ok()?;
-        let end = if end_str.is_empty() {
-            file_len.saturating_sub(1)
-        } else {
-            end_str.parse::<u64>().ok()?.min(file_len.saturating_sub(1))
+        return match end_str.parse::<u64>() {
+            Ok(0) => ByteRange::Unsatisfiable,
+            Ok(suffix) => ByteRange::Partial {
+                start: file_len.saturating_sub(suffix),
+                end: last,
+            },
+            Err(_) => ByteRange::Full,
         };
-        Some((start, end))
     }
+
+    let Ok(start) = start_str.parse::<u64>() else {
+        return ByteRange::Full;
+    };
+    if start > last {
+        return ByteRange::Unsatisfiable;
+    }
+    let end = if end_str.is_empty() {
+        last
+    } else {
+        match end_str.parse::<u64>() {
+            Ok(end) => end.min(last),
+            Err(_) => return ByteRange::Full,
+        }
+    };
+    ByteRange::Partial { start, end }
+}
+
+fn unsatisfiable(file_len: u64) -> Response<std::io::Cursor<Vec<u8>>> {
+    let mut response =
+        Response::from_string("range not satisfiable").with_status_code(StatusCode(416));
+    if let Some(value) = header("Content-Range", format!("bytes */{file_len}")) {
+        response.add_header(value);
+    }
+    response
 }
 
 // ─── Source-agnostic remote song proxy ───────────────────────────────

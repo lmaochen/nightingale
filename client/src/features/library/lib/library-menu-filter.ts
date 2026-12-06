@@ -1,16 +1,25 @@
 import type { LibraryMenuFilters } from '@/types/LibraryMenuFilters';
 import type { LibraryMenuItem } from '@/types/LibraryMenuItem';
 
-export type LibraryMenuSection = 'hot' | 'no_metadata' | 'artists' | 'albums' | 'playlists';
+export type LibraryMenuSection =
+  | 'hot'
+  | 'no_metadata'
+  | 'artists'
+  | 'albums'
+  | 'genres'
+  | 'playlists'
+  | 'folders';
 
 export const EMPTY_LIBRARY_FILTER: LibraryMenuFilters = {
   artist: null,
   album: null,
+  genre: null,
   playlist: null,
   query: null,
   status: null,
   transcript_source: null,
   search: null,
+  folder: null,
 };
 
 const HOT_FILTERS: Record<string, LibraryMenuFilters> = {
@@ -40,8 +49,12 @@ export function libraryFilterFromMenuSelection(
       return { ...EMPTY_LIBRARY_FILTER, artist: item.value };
     case 'albums':
       return { ...EMPTY_LIBRARY_FILTER, album: item.value };
+    case 'genres':
+      return { ...EMPTY_LIBRARY_FILTER, genre: item.value };
     case 'playlists':
       return { ...EMPTY_LIBRARY_FILTER, playlist: item.value };
+    case 'folders':
+      return { ...EMPTY_LIBRARY_FILTER, folder: item.value };
   }
   section satisfies never;
   return EMPTY_LIBRARY_FILTER;
@@ -49,7 +62,12 @@ export function libraryFilterFromMenuSelection(
 
 export function libraryFiltersEqual(a: LibraryMenuFilters, b: LibraryMenuFilters): boolean {
   return (
-    a.artist === b.artist && a.album === b.album && a.playlist === b.playlist && a.query === b.query
+    a.artist === b.artist &&
+    a.album === b.album &&
+    a.genre === b.genre &&
+    a.playlist === b.playlist &&
+    a.folder === b.folder &&
+    a.query === b.query
   );
 }
 

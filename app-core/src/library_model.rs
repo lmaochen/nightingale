@@ -34,6 +34,8 @@ pub struct SongSort {
 pub struct LibraryMenuFilters {
     pub artist: Option<String>,
     pub album: Option<String>,
+    #[serde(default)]
+    pub genre: Option<String>,
     pub playlist: Option<String>,
     pub query: Option<String>,
     #[serde(default)]
@@ -42,6 +44,9 @@ pub struct LibraryMenuFilters {
     pub transcript_source: Option<String>,
     #[serde(default)]
     pub search: Option<String>,
+    /// Folder path prefix (ending in a separator) from a folder menu item.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

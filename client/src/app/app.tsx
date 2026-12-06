@@ -1,27 +1,39 @@
 import './app.css';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router';
 
 import { UPDATES_SUPPORTED } from '@/bridge/platform';
-import { MenuIndex, MenuLayout } from '@/features/menu/menu';
+import { loadInterfaceLanguage } from '@/bridge/remote-control';
+import { LibraryPage } from '@/features/library/library-page';
+import { MenuLayout } from '@/features/menu/menu';
 import { MenuFocusProvider } from '@/features/menu/providers/menu-focus-context';
 import { useDowntifyQueueSync } from '@/features/playback/hooks/use-downtify-queue-sync';
 import { useKaraokeHostAutoplay } from '@/features/playback/hooks/use-karaoke-host-autoplay';
 import { Playback } from '@/features/playback/playback';
+import { RemoteQueuePage } from '@/features/remote/remote-queue';
 import { SettingsPage } from '@/features/settings/settings';
 import { useUpdate } from '@/features/updates/queries/use-update';
+import { syncLanguagePreference, useTranslation } from '@/i18n';
 import { KaraokeHostPage } from '@/pages/karaoke/host';
 import { KaraokeJoinPage } from '@/pages/karaoke/join';
 import { Toaster } from '@/shared/components/ui/sonner';
 import { TooltipProvider } from '@/shared/components/ui/tooltip';
 import { TauriAppShell } from '@/shared/components/window/title-bar';
 import { useConfig } from '@/shared/config/use-config';
+import { REMOTE_LANGUAGE } from '@/shared/query-keys';
 
 import { NavInputProvider } from './providers/nav-input-context';
 import { ThemeProvider } from './providers/theme-context';
 
 const queryClient = new QueryClient();
+
+/**
+ * The phone page skips the desktop shell: it has no host config, no window
+ * chrome, and no business loading library or playback state.
+ */
+const isRemoteQueue = (): boolean => window.location.pathname.replace(/\/+$/, '') === '/q';
 
 const UpdateAutoCheck = () => {
   useUpdate();
@@ -47,15 +59,17 @@ const InnerWrapper = () => (
       <DowntifyQueueAutoSync />
       <BrowserRouter>
         <KaraokeHostAutoplay />
-        <Routes>
-          <Route path="/" element={<MenuLayout />}>
-            <Route index element={<MenuIndex />} />
-            <Route path="settings" element={<SettingsPage />} />
-          </Route>
-          <Route path="/playback" element={<Playback />} />
-          <Route path="/host" element={<KaraokeHostPage />} />
-          <Route path="/join" element={<KaraokeJoinPage />} />
-        </Routes>
+        <TauriAppShell>
+          <Routes>
+            <Route path="/" element={<MenuLayout />}>
+              <Route index element={<LibraryPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+            </Route>
+            <Route path="/playback" element={<Playback />} />
+            <Route path="/host" element={<KaraokeHostPage />} />
+            <Route path="/join" element={<KaraokeJoinPage />} />
+          </Routes>
+        </TauriAppShell>
       </BrowserRouter>
     </MenuFocusProvider>
     <Toaster />
@@ -63,24 +77,67 @@ const InnerWrapper = () => (
   </>
 );
 
+/**
+ * The phone is served by the LAN router, so it never receives the host's
+ * bootstrap payload. Ask for the interface language so the remote reads the
+ * same language the host selected.
+ */
+const RemoteLanguageSync = () => {
+  const { data } = useQuery({
+    queryKey: REMOTE_LANGUAGE,
+    queryFn: loadInterfaceLanguage,
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (data !== undefined) {
+      syncLanguagePreference(data);
+    }
+  }, [data]);
+
+  return null;
+};
+
+const RemoteShell = () => (
+  <ThemeProvider defaultTheme="dark">
+    <RemoteLanguageSync />
+    <TooltipProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/q" element={<RemoteQueuePage />} />
+        </Routes>
+      </BrowserRouter>
+      <Toaster />
+    </TooltipProvider>
+  </ThemeProvider>
+);
+
 const ThemeWrapper = () => {
   const { data: config } = useConfig();
+
+  useEffect(() => {
+    if (config !== undefined) {
+      syncLanguagePreference(config.language);
+    }
+  }, [config]);
 
   return (
     <ThemeProvider defaultTheme={config?.dark_mode === false ? 'light' : 'dark'}>
       <TooltipProvider>
-        <TauriAppShell>
-          <InnerWrapper />
-        </TauriAppShell>
+        <InnerWrapper />
       </TooltipProvider>
     </ThemeProvider>
   );
 };
 
-export const App = () => (
-  <NavInputProvider>
-    <QueryClientProvider client={queryClient}>
-      <ThemeWrapper />
-    </QueryClientProvider>
-  </NavInputProvider>
-);
+export const App = () => {
+  useTranslation();
+
+  return (
+    <NavInputProvider>
+      <QueryClientProvider client={queryClient}>
+        {isRemoteQueue() ? <RemoteShell /> : <ThemeWrapper />}
+      </QueryClientProvider>
+    </NavInputProvider>
+  );
+};

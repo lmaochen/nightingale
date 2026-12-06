@@ -6,6 +6,7 @@ import {
   clearLibrarySource,
   jellyfinLogin,
   navidromeLogin,
+  reconcileCache,
   selectFolderPath,
   setLibrarySource,
   triggerScan,
@@ -13,6 +14,7 @@ import {
 import { EMPTY_LIBRARY_FILTER } from '@/features/library/lib/library-menu-filter';
 import { libraryFilterAtom } from '@/features/menu/hooks/use-library-filter';
 import { searchAtom } from '@/features/menu/hooks/use-search';
+import { t, tp } from '@/i18n';
 import {
   ANALYSIS_QUEUE,
   CONFIG,
@@ -24,6 +26,7 @@ import {
   SONGS_META,
 } from '@/shared/query-keys';
 import type { AppConfig } from '@/types/AppConfig';
+import type { CacheReconcileSummary } from '@/types/CacheReconcileSummary';
 import type { JellyfinHealth } from '@/types/JellyfinHealth';
 import type { JellyfinLoginResult } from '@/types/JellyfinLoginResult';
 import type { NavidromeHealth } from '@/types/NavidromeHealth';
@@ -82,20 +85,57 @@ export const useSelectFolderSource = () => {
       invalidateLibrary();
     },
     onError: (error: Error) => {
-      toast.error(`Failed to select folder: ${error.message}`);
+      toast.error(t('sources.useSourceMutations.failedToSelectFolder', { value1: error.message }));
     },
   });
 };
 
-/** Re-run the scan against the currently configured source. */
+const songs = (count: number) => tp('sources.reconcile.songCount', count);
+
+const notifyReconcile = ({ updated, skipped }: CacheReconcileSummary) => {
+  if (updated > 0) {
+    const detail =
+      skipped > 0 ? t('sources.reconcile.incompleteDetail', { songs: songs(skipped) }) : '';
+    toast.success(t('sources.reconcile.markedReady', { songs: songs(updated), detail }));
+  } else if (skipped > 0) {
+    toast.warning(t('sources.reconcile.noneReady', { songs: songs(skipped) }));
+  }
+};
+
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : t('common.errors.unknown');
+
+/**
+ * Re-run the scan against the currently configured source, then pick up any
+ * analyses another machine left in a shared cache folder. The scan runs in the
+ * background as before; the cache pass is best-effort, so its failure reports
+ * separately instead of failing the rescan.
+ */
 export const useRescan = () => {
   const invalidateLibrary = useInvalidateLibrary();
 
   return useMutation({
-    mutationFn: triggerScan,
-    onSuccess: () => invalidateLibrary(),
+    mutationFn: async (): Promise<CacheReconcileSummary | null> => {
+      await triggerScan();
+      try {
+        return await reconcileCache();
+      } catch (error: unknown) {
+        toast.warning(
+          t('sources.useSourceMutations.rescanStartedButTheCacheMessage', {
+            value1: errorMessage(error),
+          }),
+        );
+        return null;
+      }
+    },
+    onSuccess: (summary) => {
+      invalidateLibrary();
+      if (summary) {
+        notifyReconcile(summary);
+      }
+    },
     onError: (error: Error) => {
-      toast.error(`Rescan failed: ${error.message}`);
+      toast.error(t('sources.useSourceMutations.rescanFailed', { value1: error.message }));
     },
   });
 };
@@ -114,7 +154,7 @@ export const useDisconnectSource = () => {
       invalidateLibrary();
     },
     onError: (error: Error) => {
-      toast.error(`Could not clear source: ${error.message}`);
+      toast.error(t('sources.useSourceMutations.couldNotClearSource', { value1: error.message }));
     },
   });
 };
@@ -242,7 +282,7 @@ export const useConnectPlex = () => {
   >({
     mutationFn: async ({ server, sectionIds }) => {
       if (sectionIds.length === 0) {
-        throw new Error('Select at least one music library');
+        throw new Error(t('sources.useSourceMutations.selectAtLeastOneLibrary'));
       }
       const config = await setLibrarySource({
         kind: 'plex',

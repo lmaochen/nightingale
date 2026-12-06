@@ -1,9 +1,10 @@
 import { useCallback, useEffect } from 'react';
 
 import { useNavInput } from '@/features/menu/hooks/use-nav-input';
-import { useGuideControls } from '@/features/playback/hooks/use-guide-controls';
+import { usePlaybackConfigPersist } from '@/features/playback/hooks/use-playback-config-persist';
 import {
   usePlaybackMicActions,
+  usePlaybackMicState,
   usePlaybackThemeActions,
   usePlaybackTranscriptActions,
   usePlaybackTranscriptState,
@@ -15,9 +16,12 @@ import type { AppConfig } from '@/types/AppConfig';
 
 type KeyboardActions = {
   paused: boolean;
-  toggleGuide: () => void;
-  increaseGuide: () => void;
-  decreaseGuide: () => void;
+  guideVolume: number;
+  masterVolume: number;
+  guideAvailable: boolean;
+  setGuideVolume: (volume: number) => void;
+  setMasterVolume: (volume: number) => void;
+  persistConfig: (patch: Partial<AppConfig>) => void;
   handlePause: () => void;
   handleContinue: () => void;
   cycleTheme: () => void;
@@ -25,22 +29,37 @@ type KeyboardActions = {
   handleToggleMic: () => void;
   handleCycleMic: () => void;
   handleToggleMicMonitor: () => void;
+  multiplayer: boolean;
 };
 
 function handleGuideKey(key: string, actions: KeyboardActions): boolean {
+  let next: number;
   if (key === 'g' || key === 'G') {
-    actions.toggleGuide();
-    return true;
+    next = actions.guideVolume > 0 ? 0 : 0.3;
+  } else if (key === '=' || key === '+') {
+    next = Math.min(1, actions.guideVolume + 0.1);
+  } else if (key === '-') {
+    next = Math.max(0, actions.guideVolume - 0.1);
+  } else {
+    return false;
   }
-  if (key === '=' || key === '+') {
-    actions.increaseGuide();
-    return true;
+
+  if (actions.guideAvailable) {
+    actions.setGuideVolume(next);
+    actions.persistConfig({ guide_volume: next, master_volume: actions.masterVolume });
   }
-  if (key === '-') {
-    actions.decreaseGuide();
-    return true;
+  return true;
+}
+
+function handleMasterKey(key: string, actions: KeyboardActions): boolean {
+  if (key !== '[' && key !== ']') {
+    return false;
   }
-  return false;
+
+  const next = Math.max(0, Math.min(1, actions.masterVolume + (key === ']' ? 0.1 : -0.1)));
+  actions.setMasterVolume(next);
+  actions.persistConfig({ master_volume: next, guide_volume: actions.guideVolume });
+  return true;
 }
 
 function handleKeyboardShortcut(event: KeyboardEvent, actions: KeyboardActions): void {
@@ -53,7 +72,11 @@ function handleKeyboardShortcut(event: KeyboardEvent, actions: KeyboardActions):
     }
     return;
   }
-  if (actions.paused || handleGuideKey(event.key, actions)) {
+  if (actions.paused || handleGuideKey(event.key, actions) || handleMasterKey(event.key, actions)) {
+    return;
+  }
+
+  if (actions.multiplayer && ['m', 'n'].includes(event.key.toLowerCase())) {
     return;
   }
 
@@ -70,17 +93,21 @@ function handleKeyboardShortcut(event: KeyboardEvent, actions: KeyboardActions):
 /**
  * Wires keyboard + gamepad input for the playback session. Reads everything it
  * needs from the playback contexts; only the app config is passed in so we can
- * persist guide-volume changes without coupling this hook to the config query.
+ * persist volume changes without coupling this hook to the config query.
  */
-export function usePlaybackInput(config: AppConfig | null) {
-  const { paused, isReady } = usePlaybackTransportState();
-  const { getCurrentTime, handlePause, handleContinue } = usePlaybackTransportActions();
+export function usePlaybackInput(config: AppConfig | null, enabled = true) {
+  const { paused, isReady, guideVolume, masterVolume, guideAvailable } =
+    usePlaybackTransportState();
+  const { getCurrentTime, setGuideVolume, setMasterVolume, handlePause, handleContinue } =
+    usePlaybackTransportActions();
   const { cycleTheme, cycleFlavor } = usePlaybackThemeActions();
   const { firstSegmentStart, lastSegmentEnd, introSkipLeadSec, hasSegments } =
     usePlaybackTranscriptState();
   const { handleSkipIntro, handleSkipOutro } = usePlaybackTranscriptActions();
   const { handleToggleMic, handleCycleMic, handleToggleMicMonitor } = usePlaybackMicActions();
-  const { toggleGuide, increaseGuide, decreaseGuide } = useGuideControls(config);
+  const { multiplayer } = usePlaybackMicState();
+
+  const persistConfig = usePlaybackConfigPersist(config);
 
   const pausedRef = useLatestRef(paused);
 
@@ -88,6 +115,9 @@ export function usePlaybackInput(config: AppConfig | null) {
   useNavInput(
     useCallback(
       (action) => {
+        if (!enabled) {
+          return;
+        }
         if (action.back) {
           if (pausedRef.current) {
             handleContinue();
@@ -114,6 +144,7 @@ export function usePlaybackInput(config: AppConfig | null) {
         }
       },
       [
+        enabled,
         handlePause,
         handleContinue,
         pausedRef,
@@ -129,13 +160,19 @@ export function usePlaybackInput(config: AppConfig | null) {
     ),
   );
 
-  // Keyboard-only shortcuts (G, T, F, M, N, R, +/-, Space)
+  // Keyboard-only shortcuts (G, T, F, M, N, R, +/-, [, ], Space)
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
     const actions: KeyboardActions = {
       paused,
-      toggleGuide,
-      increaseGuide,
-      decreaseGuide,
+      guideVolume,
+      masterVolume,
+      guideAvailable,
+      setGuideVolume,
+      setMasterVolume,
+      persistConfig,
       handlePause,
       handleContinue,
       cycleTheme,
@@ -143,22 +180,28 @@ export function usePlaybackInput(config: AppConfig | null) {
       handleToggleMic,
       handleCycleMic,
       handleToggleMicMonitor,
+      multiplayer,
     };
     const onKeyDown = (event: KeyboardEvent) => handleKeyboardShortcut(event, actions);
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    enabled,
     paused,
-    toggleGuide,
-    increaseGuide,
-    decreaseGuide,
+    guideVolume,
+    masterVolume,
+    guideAvailable,
+    setGuideVolume,
+    setMasterVolume,
     cycleTheme,
     cycleFlavor,
+    persistConfig,
     handlePause,
     handleContinue,
     handleToggleMic,
     handleCycleMic,
     handleToggleMicMonitor,
+    multiplayer,
   ]);
 }

@@ -11,6 +11,8 @@ type ShaderVisualizerProps = {
   customFragment?: string;
   reactiveRef?: MicReactiveRef;
   performanceMode?: boolean;
+  className?: string;
+  onReady?: () => void;
 };
 
 const ShaderQuad = ({
@@ -40,8 +42,12 @@ const ShaderQuad = ({
   );
 };
 
-export const ShaderVisualizer = (props: ShaderVisualizerProps) => (
-  <div className="fixed inset-0">
+export const ShaderVisualizer = ({
+  className = 'fixed inset-0',
+  onReady,
+  ...props
+}: ShaderVisualizerProps) => (
+  <div className={className}>
     <Canvas
       flat
       dpr={props.performanceMode === true ? 0.6 : 1}
@@ -49,6 +55,7 @@ export const ShaderVisualizer = (props: ShaderVisualizerProps) => (
         antialias: props.performanceMode !== true,
         powerPreference: props.performanceMode === true ? 'low-power' : 'high-performance',
       }}
+      onCreated={() => requestAnimationFrame(() => onReady?.())}
     >
       <ShaderQuad {...props} />
     </Canvas>

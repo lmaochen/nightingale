@@ -1,6 +1,9 @@
 import { open } from '@tauri-apps/plugin-dialog';
+import { z } from 'zod';
 
+import { t } from '@/i18n';
 import type { AppConfig } from '@/types/AppConfig';
+import type { CacheReconcileSummary } from '@/types/CacheReconcileSummary';
 import type { JellyfinHealth } from '@/types/JellyfinHealth';
 import type { JellyfinLoginResult } from '@/types/JellyfinLoginResult';
 import type { LibrarySource } from '@/types/LibrarySource';
@@ -21,7 +24,7 @@ export const selectFolderPath = async (): Promise<string | undefined> => {
   if (!isTauri) {
     // Browsers don't expose absolute filesystem paths via file pickers, so the
     // server-hosted build asks the user to type a path the server can see.
-    const input = window.prompt('Songs folder path (visible to the server)', '/songs');
+    const input = window.prompt(t('sources.folder.serverPathPrompt'), '/songs');
 
     if (typeof input !== 'string' || input === '') {
       return undefined;
@@ -39,6 +42,18 @@ export const selectFolderPath = async (): Promise<string | undefined> => {
 
 export const triggerScan = async (): Promise<void> => {
   await invoke('trigger_scan');
+};
+
+const cacheReconcileSummarySchema = z.object({
+  matched: z.number().int().nonnegative(),
+  updated: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+}) satisfies z.ZodType<CacheReconcileSummary>;
+
+/** Mark library songs analyzed when the (possibly shared) cache already holds their analysis. */
+export const reconcileCache = async (): Promise<CacheReconcileSummary> => {
+  const value = await invoke('reconcile_cache');
+  return cacheReconcileSummarySchema.parse(value);
 };
 
 export const setLibrarySource = async (source: LibrarySource): Promise<AppConfig> => {

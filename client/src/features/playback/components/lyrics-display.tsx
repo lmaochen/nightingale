@@ -142,10 +142,12 @@ type LyricsVerticalPosition = NonNullable<AppConfig['lyrics_vertical_position']>
 
 type LyricsHorizontalPosition = NonNullable<AppConfig['lyrics_horizontal_position']>;
 
+type LyricsRomanizationMode = NonNullable<AppConfig['lyrics_romanization_mode']>;
+
 const verticalClass: Record<LyricsVerticalPosition, string> = {
   bottom: 'top-[8rem] bottom-[calc(2rem+env(safe-area-inset-bottom))] justify-end sm:bottom-[60px]',
   center: 'inset-y-[6rem] justify-center',
-  top: 'top-[calc(2rem+env(safe-area-inset-top))] bottom-[8rem] justify-start overflow-visible sm:top-[60px]',
+  top: 'top-[calc(2rem+env(safe-area-inset-top))] bottom-[10rem] justify-start overflow-visible sm:top-[60px]',
 };
 
 const horizontalItemsClass: Record<LyricsHorizontalPosition, string> = {
@@ -171,7 +173,7 @@ const lineClass = (
 ) =>
   hasReading
     ? `flex flex-wrap items-end ${horizontalTextClass[horizontalPosition]} ${gap} ${base}`
-    : `${horizontalTextClass[horizontalPosition]} ${base}`;
+    : `text-balance ${horizontalTextClass[horizontalPosition]} ${base}`;
 
 // --- Component ---
 
@@ -231,6 +233,7 @@ type LyricsDisplayProps = {
   scale?: number | null;
   fontScale?: number | null;
   performanceMode?: boolean;
+  romanizationMode: LyricsRomanizationMode;
 };
 
 const lyricPositions = (props: LyricsDisplayProps) => ({
@@ -238,12 +241,18 @@ const lyricPositions = (props: LyricsDisplayProps) => ({
   horizontal: props.horizontalPosition ?? 'center',
 });
 
-function LyricsDisplayImpl(props: LyricsDisplayProps) {
-  const { segments } = props;
-  const { vertical, horizontal } = lyricPositions(props);
+const lyricFontSizes = (props: LyricsDisplayProps) => {
   const scale = clampPlaybackScale(props.scale ?? props.fontScale);
-  const currentFontSize = `clamp(${1.35 * scale}rem, ${7 * scale}svh, ${2.5 * scale}rem)`;
-  const nextFontSize = `clamp(${0.9 * scale}rem, ${4.5 * scale}svh, ${1.5 * scale}rem)`;
+  return {
+    currentFontSize: `clamp(${1.35 * scale}rem, min(${7 * scale}svh, ${4 * scale}vw), ${2.5 * scale}rem)`,
+    nextFontSize: `clamp(${0.9 * scale}rem, min(${4.5 * scale}svh, ${2.8 * scale}vw), ${1.5 * scale}rem)`,
+  };
+};
+
+function LyricsDisplayImpl(props: LyricsDisplayProps) {
+  const { segments, romanizationMode } = props;
+  const { vertical, horizontal } = lyricPositions(props);
+  const { currentFontSize, nextFontSize } = lyricFontSizes(props);
   const { isPlaying, paused } = usePlaybackTransportState();
   const { subscribe, getCurrentTime } = usePlaybackTransportActions();
   const animate = isPlaying && !paused;
@@ -364,8 +373,9 @@ function LyricsDisplayImpl(props: LyricsDisplayProps) {
   const seg = segments[segIdx];
   const nextSeg = segIdx + 1 < segments.length ? segments[segIdx + 1] : null;
 
-  const segHasReading = seg.words.some(hasReading);
-  const nextHasReading = nextSeg?.words.some(hasReading) ?? false;
+  const readingDisabled = romanizationMode === 'disabled';
+  const segHasReading = !readingDisabled && seg.words.some(hasReading);
+  const nextHasReading = !readingDisabled && (nextSeg?.words.some(hasReading) ?? false);
 
   return (
     <div

@@ -97,6 +97,8 @@ pub struct Song {
     pub title: String,
     pub artist: String,
     pub album: String,
+    #[serde(default)]
+    pub genre: Option<String>,
     pub duration_secs: f64,
     pub album_art_path: Option<PathBuf>,
     pub is_analyzed: bool,
@@ -144,6 +146,7 @@ struct FileDerivedFields {
     title: String,
     artist: String,
     album: String,
+    genre: Option<String>,
     duration_secs: f64,
     album_art_path: Option<PathBuf>,
 }
@@ -153,11 +156,12 @@ fn try_read_file_derived_fields(
     is_video: bool,
     cache: &CacheDir,
 ) -> Result<FileDerivedFields, NightingaleError> {
-    let (mut title, mut artist, mut album, duration_secs, cover_bytes) = if is_video {
+    let (mut title, mut artist, mut album, genre, duration_secs, cover_bytes) = if is_video {
         read_video_metadata(path)?
     } else {
         read_metadata(path)?
     };
+    let genre = if genre.is_empty() { None } else { Some(genre) };
 
     if title.is_empty() {
         title = path
@@ -192,6 +196,7 @@ fn try_read_file_derived_fields(
         title,
         artist,
         album,
+        genre,
         duration_secs,
         album_art_path,
     })
@@ -206,6 +211,7 @@ fn read_file_derived_fields(path: &Path, is_video: bool, cache: &CacheDir) -> Fi
             .to_string(),
         artist: "Unknown Artist".to_string(),
         album: "Unknown Album".to_string(),
+        genre: None,
         duration_secs: 0.0,
         album_art_path: None,
     })
@@ -228,6 +234,7 @@ impl Song {
             title,
             artist,
             album,
+            genre,
             duration_secs,
             album_art_path,
         } = try_read_file_derived_fields(&self.path, self.is_video, cache)?;
@@ -235,6 +242,7 @@ impl Song {
         self.title = title;
         self.artist = artist;
         self.album = album;
+        self.genre = genre;
         self.duration_secs = duration_secs;
         self.album_art_path = album_art_path;
         Ok(())
@@ -284,6 +292,7 @@ pub(crate) fn build_song(
         title,
         artist,
         album,
+        genre,
         duration_secs,
         album_art_path,
     } = read_file_derived_fields(path, is_video, cache);
@@ -294,6 +303,7 @@ pub(crate) fn build_song(
         title,
         artist,
         album,
+        genre,
         duration_secs,
         album_art_path,
         is_analyzed,
@@ -310,7 +320,148 @@ pub(crate) fn build_song(
     })
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct NgeSongMeta {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_secs: f64,
+    #[serde(default = "default_true")]
+    pub is_analyzed: bool,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub transcript_source: Option<TranscriptSource>,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub override_key: Option<String>,
+    #[serde(default = "default_tempo")]
+    pub tempo: f64,
+    #[serde(default)]
+    pub key_offset: i32,
+    #[serde(default)]
+    pub is_video: bool,
+    #[serde(default)]
+    pub no_stems: bool,
+}
+
+impl NgeSongMeta {
+    pub(crate) fn from_song(song: &Song) -> Self {
+        Self {
+            title: song.title.clone(),
+            artist: song.artist.clone(),
+            album: song.album.clone(),
+            duration_secs: song.duration_secs,
+            is_analyzed: song.is_analyzed,
+            language: song.language.clone(),
+            transcript_source: song.transcript_source,
+            key: song.key.clone(),
+            override_key: song.override_key.clone(),
+            tempo: song.tempo,
+            key_offset: song.key_offset,
+            is_video: song.is_video,
+            no_stems: song.no_stems,
+        }
+    }
+}
+
+pub(crate) fn build_nge_song(path: &Path, cache: &CacheDir) -> Result<Song, NightingaleError> {
+    let nge = crate::nge_format::NgeFile::open(path)?;
+    nge.validate()?;
+    let meta: NgeSongMeta = serde_json::from_value(nge.manifest.metadata.clone())?;
+    let entry_count = |prefix: &str| {
+        nge.manifest
+            .entries
+            .iter()
+            .filter(|entry| entry.name.starts_with(prefix))
+            .count()
+    };
+
+    if !meta.duration_secs.is_finite()
+        || meta.duration_secs < 0.0
+        || !meta.tempo.is_finite()
+        || meta.tempo != 1.0
+        || meta.override_key.is_some()
+        || meta.key_offset != 0
+    {
+        return Err(NightingaleError::Other(
+            "nge: invalid base song metadata".into(),
+        ));
+    }
+    if (meta.no_stems && entry_count("audio.") != 1)
+        || (!meta.no_stems && (entry_count("instrumental.") != 1 || entry_count("vocals.") != 1))
+    {
+        return Err(NightingaleError::Other(
+            "nge: audio entries do not match the metadata".into(),
+        ));
+    }
+    if meta.is_video && nge.manifest.entry("video.mp4").is_none() {
+        return Err(NightingaleError::Other(
+            "nge: video metadata requires video.mp4".into(),
+        ));
+    }
+    if meta.is_analyzed {
+        let transcript = nge.read_entry("transcript.json")?;
+        serde_json::from_slice::<serde_json::Value>(&transcript)?;
+    }
+
+    Ok(Song {
+        path: path.to_path_buf(),
+        file_hash: compute_file_hash(path)?,
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        genre: None,
+        duration_secs: meta.duration_secs,
+        album_art_path: extract_nge_cover(&nge, cache),
+        is_analyzed: meta.is_analyzed,
+        language: meta.language,
+        transcript_source: meta.transcript_source,
+        key: meta.key,
+        override_key: meta.override_key,
+        tempo: meta.tempo,
+        key_offset: meta.key_offset,
+        is_video: meta.is_video,
+        usdx: None,
+        origin: SongOrigin::LocalFile,
+        no_stems: meta.no_stems,
+    })
+}
+
+fn extract_nge_cover(nge: &crate::nge_format::NgeFile, cache: &CacheDir) -> Option<PathBuf> {
+    let name = nge
+        .manifest
+        .entries
+        .iter()
+        .find(|e| e.name.starts_with("cover."))
+        .map(|e| e.name.clone())?;
+    let bytes = nge.read_entry(&name).ok()?;
+    let cover_hash = blake3::hash(&bytes).to_hex()[..32].to_string();
+    let path = cache.cover_path(&cover_hash);
+    if !path.exists() {
+        std::fs::write(&path, &bytes).ok()?;
+    }
+    Some(path)
+}
+
 pub(crate) fn read_transcript_meta(cache: &CacheDir, hash: &str) -> TranscriptMetaInfo {
+    try_read_transcript_meta(cache, hash).unwrap_or(TranscriptMetaInfo {
+        source: TranscriptSource::Generated,
+        language: None,
+        key: None,
+        tempo: default_tempo(),
+        no_stems: false,
+    })
+}
+
+/// `None` when the transcript is missing or not (yet) valid JSON — a
+/// half-written file from another machine must not pass as an analysis.
+pub(crate) fn try_read_transcript_meta(cache: &CacheDir, hash: &str) -> Option<TranscriptMetaInfo> {
     #[derive(serde::Deserialize)]
     struct TranscriptMeta {
         #[serde(default)]
@@ -324,34 +475,24 @@ pub(crate) fn read_transcript_meta(cache: &CacheDir, hash: &str) -> TranscriptMe
         #[serde(default)]
         no_stems: bool,
     }
-    let path = cache.transcript_path(hash);
-    if let Ok(data) = std::fs::read_to_string(&path)
-        && let Ok(parsed) = serde_json::from_str::<TranscriptMeta>(&data)
-    {
-        let src = match parsed.source.as_deref() {
-            Some("lyrics") => TranscriptSource::Lyrics,
-            Some("usdx") => TranscriptSource::Usdx,
-            Some("lrc") => TranscriptSource::Lrc,
-            _ => TranscriptSource::Generated,
-        };
-        return TranscriptMetaInfo {
-            source: src,
-            language: parsed.language,
-            key: parsed.key,
-            tempo: parsed.tempo,
-            no_stems: parsed.no_stems,
-        };
-    }
-    TranscriptMetaInfo {
-        source: TranscriptSource::Generated,
-        language: None,
-        key: None,
-        tempo: default_tempo(),
-        no_stems: false,
-    }
+    let data = std::fs::read_to_string(cache.transcript_path(hash)).ok()?;
+    let parsed = serde_json::from_str::<TranscriptMeta>(&data).ok()?;
+    let source = match parsed.source.as_deref() {
+        Some("lyrics") => TranscriptSource::Lyrics,
+        Some("usdx") => TranscriptSource::Usdx,
+        Some("lrc") => TranscriptSource::Lrc,
+        _ => TranscriptSource::Generated,
+    };
+    Some(TranscriptMetaInfo {
+        source,
+        language: parsed.language,
+        key: parsed.key,
+        tempo: parsed.tempo,
+        no_stems: parsed.no_stems,
+    })
 }
 
-type MediaMetadata = (String, String, String, f64, Option<Vec<u8>>);
+type MediaMetadata = (String, String, String, String, f64, Option<Vec<u8>>);
 
 fn read_metadata(path: &Path) -> Result<MediaMetadata, NightingaleError> {
     let tagged = lofty::read_from_path(path)
@@ -367,6 +508,7 @@ fn read_metadata(path: &Path) -> Result<MediaMetadata, NightingaleError> {
                 String::new(),
                 String::new(),
                 String::new(),
+                String::new(),
                 duration_secs,
                 None,
             ));
@@ -376,10 +518,11 @@ fn read_metadata(path: &Path) -> Result<MediaMetadata, NightingaleError> {
     let title = tag.title().map(|s| s.to_string()).unwrap_or_default();
     let artist = tag.artist().map(|s| s.to_string()).unwrap_or_default();
     let album = tag.album().map(|s| s.to_string()).unwrap_or_default();
+    let genre = tag.genre().map(|s| s.to_string()).unwrap_or_default();
 
     let album_art = tag.pictures().first().map(|pic| pic.data().to_vec());
 
-    Ok((title, artist, album, duration_secs, album_art))
+    Ok((title, artist, album, genre, duration_secs, album_art))
 }
 
 fn read_video_metadata(path: &Path) -> Result<MediaMetadata, NightingaleError> {
@@ -396,6 +539,7 @@ fn read_video_metadata(path: &Path) -> Result<MediaMetadata, NightingaleError> {
     let mut title = String::new();
     let mut artist = String::new();
     let mut album = String::new();
+    let mut genre = String::new();
     let mut duration_secs = 0.0;
     let mut found_duration = false;
     let mut reading_audio_stream = false;
@@ -424,6 +568,9 @@ fn read_video_metadata(path: &Path) -> Result<MediaMetadata, NightingaleError> {
         if let Some(val) = strip_meta_tag(trimmed, "album") {
             album = val;
         }
+        if let Some(val) = strip_meta_tag(trimmed, "genre") {
+            genre = val;
+        }
     }
 
     if !found_duration {
@@ -435,7 +582,7 @@ fn read_video_metadata(path: &Path) -> Result<MediaMetadata, NightingaleError> {
 
     let album_art = extract_video_thumbnail(&ffmpeg, path);
 
-    Ok((title, artist, album, duration_secs, album_art))
+    Ok((title, artist, album, genre, duration_secs, album_art))
 }
 
 fn extract_video_thumbnail(ffmpeg: &Path, video_path: &Path) -> Option<Vec<u8>> {

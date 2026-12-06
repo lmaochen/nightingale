@@ -1,78 +1,72 @@
-//! Read-side queries used by the menu / song-list / analyzer enqueue paths.
-//!
-//! `load_meta_sql` is also here because it returns the same `SongsMeta`
-//! flavour both during a live `songs.json` → SQL migration and afterwards;
-//! the two branches share the per-category COUNT() probes so they live in
-//! one place.
+//! Read-side queries used by library navigation and analyzer enqueue paths.
 
-use rusqlite::params;
+use std::collections::{BTreeMap, HashMap};
 
+use diesel::dsl::{case_when, exists};
+use diesel::prelude::*;
+use diesel::sqlite::Sqlite;
+
+use crate::error::NightingaleError;
 use crate::library_menu::{LibraryMenuItem, LibraryMenuItems};
 use crate::library_model::{
     LibraryMenuFilters, LoadSongsParams, SongSort, SongSortColumn, SongsMeta, SongsStore,
     SortDirection,
 };
+use crate::song::Song;
 
 use super::connection::with_conn;
 use super::migrations::{is_song_migration_in_progress, song_migration_done, song_migration_total};
-use super::songs::load_song_from_payload_column;
+use super::schema::{analysis_queue, library_meta, playlist_songs, playlists, songs};
+use super::sql_functions::{
+    CastInteger, CastOpen, NoCase, instr, json_extract_text, normalize_search, search_normalize,
+};
+type SongQuery = songs::BoxedQuery<'static, Sqlite>;
 
-pub(crate) fn load_meta_sql() -> rusqlite::Result<SongsMeta> {
-    if is_song_migration_in_progress() {
-        return with_conn(|c| {
-            let (folder, _scan_count): (String, i64) = c.query_row(
-                "SELECT folder, scan_count FROM library_meta WHERE id = 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            let songs_count: i64 =
-                c.query_row("SELECT COUNT(*) FROM songs WHERE is_video = 0", [], |r| {
-                    r.get(0)
-                })?;
-            let videos_count: i64 =
-                c.query_row("SELECT COUNT(*) FROM songs WHERE is_video != 0", [], |r| {
-                    r.get(0)
-                })?;
-            let analyzed_count: i64 = c.query_row(
-                "SELECT COUNT(*) FROM songs WHERE is_analyzed != 0",
-                [],
-                |r| r.get(0),
-            )?;
-            Ok(SongsMeta {
-                count: song_migration_total(),
-                folder,
-                processed_count: song_migration_done(),
-                songs_count: songs_count as usize,
-                videos_count: videos_count as usize,
-                analyzed_count: analyzed_count as usize,
-            })
-        });
-    }
+const UNKNOWN_GENRE: &str = "unknown_genre";
 
-    with_conn(|c| {
-        let (folder, scan_count): (String, i64) = c.query_row(
-            "SELECT folder, scan_count FROM library_meta WHERE id = 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let processed: i64 = c.query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))?;
-        let songs_count: i64 =
-            c.query_row("SELECT COUNT(*) FROM songs WHERE is_video = 0", [], |r| {
-                r.get(0)
-            })?;
-        let videos_count: i64 =
-            c.query_row("SELECT COUNT(*) FROM songs WHERE is_video != 0", [], |r| {
-                r.get(0)
-            })?;
-        let analyzed_count: i64 = c.query_row(
-            "SELECT COUNT(*) FROM songs WHERE is_analyzed != 0",
-            [],
-            |r| r.get(0),
-        )?;
+#[derive(Clone, Copy)]
+enum ExtraFilter {
+    None,
+    NotAnalyzed,
+    Reconciliable,
+    AnalysisBusy,
+    Realignable,
+    FullReanalyzable,
+    Reanalyzable,
+    Refreshable,
+}
+
+pub(crate) fn load_meta_sql() -> Result<SongsMeta, NightingaleError> {
+    with_conn(|conn| {
+        let (folder, scan_count) = library_meta::table
+            .find(1_i64)
+            .select((library_meta::folder, library_meta::scan_count))
+            .first::<(String, i64)>(conn)?;
+        let processed = songs::table.count().get_result::<i64>(conn)?;
+        let songs_count = songs::table
+            .filter(songs::is_video.eq(false))
+            .count()
+            .get_result::<i64>(conn)?;
+        let videos_count = songs::table
+            .filter(songs::is_video.eq(true))
+            .count()
+            .get_result::<i64>(conn)?;
+        let analyzed_count = songs::table
+            .filter(songs::is_analyzed.eq(true))
+            .count()
+            .get_result::<i64>(conn)?;
         Ok(SongsMeta {
-            count: scan_count as usize,
+            count: if is_song_migration_in_progress() {
+                song_migration_total()
+            } else {
+                scan_count as usize
+            },
             folder,
-            processed_count: processed as usize,
+            processed_count: if is_song_migration_in_progress() {
+                song_migration_done()
+            } else {
+                processed as usize
+            },
             songs_count: songs_count as usize,
             videos_count: videos_count as usize,
             analyzed_count: analyzed_count as usize,
@@ -81,311 +75,369 @@ pub(crate) fn load_meta_sql() -> rusqlite::Result<SongsMeta> {
 }
 
 fn escape_like_pattern(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
+    let mut output = String::with_capacity(input.len());
+    for character in input.chars() {
+        match character {
             '%' | '_' | '\\' => {
-                out.push('\\');
-                out.push(ch);
+                output.push('\\');
+                output.push(character);
             }
-            c => out.push(c),
+            character => output.push(character),
         }
     }
-    out
+    output
 }
 
-fn search_words_from_query(q: &str) -> Option<Vec<String>> {
-    let t = q.trim();
-    if t.is_empty() {
+fn search_words_from_query(query: &str) -> Option<Vec<String>> {
+    let query = query.trim();
+    if query.is_empty() {
         return None;
     }
-    let words: Vec<String> = t
+    let words = query
         .split_whitespace()
-        .map(escape_like_pattern)
-        .filter(|w| !w.is_empty())
-        .collect();
-    if words.is_empty() { None } else { Some(words) }
-}
-
-fn songs_where_like_words(words: &[String]) -> (String, Vec<String>) {
-    let mut flat = Vec::new();
-    let mut parts = Vec::new();
-    for w in words {
-        parts.push(
-            "(s.title LIKE ('%' || ? || '%') ESCAPE '\\' OR \
-             s.artist LIKE ('%' || ? || '%') ESCAPE '\\' OR \
-             s.album LIKE ('%' || ? || '%') ESCAPE '\\' OR \
-             s.path LIKE ('%' || ? || '%') ESCAPE '\\')",
-        );
-        for _ in 0..4 {
-            flat.push(w.clone());
-        }
-    }
-    (parts.join(" AND "), flat)
-}
-
-fn append_structural_filters(
-    filters: &LibraryMenuFilters,
-    where_parts: &mut Vec<String>,
-    bind_strings: &mut Vec<String>,
-) {
-    let artist = filters.artist.as_deref();
-    let album = filters.album.as_deref();
-    let playlist = filters.playlist.as_deref();
-    let query = filters.query.as_deref();
-    let status = filters.status.as_deref();
-    let transcript_source = filters.transcript_source.as_deref();
-    let search = filters.search.as_deref();
-
-    // Keep playlist first: its bind is always ?1, allowing the same value to
-    // drive both membership filtering and playlist-position ordering.
-    if let Some(p) = playlist.filter(|s| !s.is_empty()) {
-        where_parts.push(
-            "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.song_id = s.id AND ps.playlist_id = ?1)"
-                .to_string(),
-        );
-        bind_strings.push(p.to_string());
-    }
-    if let Some(a) = artist.filter(|s| !s.is_empty()) {
-        if a == "unknown_artist" {
-            where_parts.push("s.artist = ?".to_string());
-            bind_strings.push("Unknown Artist".to_string());
-        } else {
-            where_parts.push("s.artist = ?".to_string());
-            bind_strings.push(a.to_string());
-        }
-    }
-    if let Some(al) = album.filter(|s| !s.is_empty()) {
-        if al == "unknown_album" {
-            where_parts.push("s.album = ?".to_string());
-            bind_strings.push("Unknown Album".to_string());
-        } else if let Some((a, b)) = al.split_once('\u{001f}') {
-            where_parts.push("s.artist = ? AND s.album = ?".to_string());
-            bind_strings.push(a.to_string());
-            bind_strings.push(b.to_string());
-        } else {
-            where_parts.push("s.album = ?".to_string());
-            bind_strings.push(al.to_string());
-        }
-    }
-    if let Some(q) = query.filter(|s| !s.is_empty()) {
-        match q {
-            "analysed" => where_parts.push("s.is_analyzed = 1".to_string()),
-            "unanalysed" => where_parts.push("s.is_analyzed = 0".to_string()),
-            "queued" => where_parts.push(
-                "EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash AND aq.status IN ('queued', 'analyzing'))"
-                    .to_string(),
-            ),
-            "videos" => where_parts.push("s.is_video = 1".to_string()),
-            "usdx" => where_parts.push("s.transcript_source = 'usdx'".to_string()),
-            _ => {}
-        }
-    }
-    if let Some(value) = status.filter(|s| !s.is_empty()) {
-        match value {
-            "not_analyzed" => where_parts.push(
-                "s.is_analyzed = 0 AND NOT EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash)"
-                    .to_string(),
-            ),
-            "queued" | "analyzing" | "failed" => {
-                where_parts.push(
-                    "EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash AND aq.status = ?)"
-                        .to_string(),
-                );
-                bind_strings.push(value.to_string());
-            }
-            "analyzed" => where_parts.push("s.is_analyzed = 1".to_string()),
-            _ => {}
-        }
-    }
-    if let Some(source) = transcript_source.filter(|s| !s.is_empty()) {
-        where_parts.push("s.transcript_source = ?".to_string());
-        bind_strings.push(source.to_string());
-    }
-    if let Some(words) = search.and_then(search_words_from_query) {
-        let (where_sql, mut search_binds) = songs_where_like_words(&words);
-        where_parts.push(format!("({where_sql})"));
-        bind_strings.append(&mut search_binds);
-    }
-}
-
-fn build_song_where_clause(
-    search_words: Option<&[String]>,
-    filters: &LibraryMenuFilters,
-    extra_where_parts: &[&str],
-) -> (Option<String>, Vec<String>) {
-    let mut where_parts: Vec<String> = Vec::new();
-    let mut bind_strings: Vec<String> = Vec::new();
-
-    // Structural filters come first so a selected playlist owns bind ?1.
-    // Playlist ordering reuses that same numbered bind below.
-    append_structural_filters(filters, &mut where_parts, &mut bind_strings);
-
-    if let Some(words) = search_words {
-        let (w, mut b) = songs_where_like_words(words);
-        where_parts.push(format!("({w})"));
-        bind_strings.append(&mut b);
-    }
-    where_parts.extend(extra_where_parts.iter().map(|part| (*part).to_string()));
-
-    if where_parts.is_empty() {
-        (None, bind_strings)
-    } else {
-        (Some(where_parts.join(" AND ")), bind_strings)
-    }
-}
-
-fn sort_direction(direction: SortDirection) -> &'static str {
-    match direction {
-        SortDirection::Ascending => "ASC",
-        SortDirection::Descending => "DESC",
-    }
-}
-
-fn sort_expression(column: SongSortColumn) -> &'static str {
-    match column {
-        SongSortColumn::Title => "s.title COLLATE NOCASE",
-        SongSortColumn::Artist => "s.artist COLLATE NOCASE",
-        SongSortColumn::Album => "s.album COLLATE NOCASE",
-        SongSortColumn::Duration => "CAST(s.duration_secs AS INTEGER)",
-        SongSortColumn::Status => {
-            "CASE WHEN EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash AND aq.status = 'analyzing') THEN 0 \
-             WHEN EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash AND aq.status = 'failed') THEN 10 \
-             WHEN s.is_analyzed = 0 AND NOT EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash) THEN 20 \
-             WHEN EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash AND aq.status = 'queued') THEN 30 \
-             WHEN s.transcript_source = 'lyrics' THEN 40 \
-             WHEN s.transcript_source = 'generated' OR s.transcript_source IS NULL THEN 41 \
-             WHEN s.transcript_source = 'lrc' THEN 42 \
-             WHEN s.transcript_source = 'usdx' THEN 43 \
-             ELSE 44 END"
-        }
-    }
-}
-
-fn song_order(sorts: &[SongSort]) -> Option<String> {
-    let last_sort = sorts.last()?;
-    let mut clauses = sorts
-        .iter()
-        .map(|sort| {
-            format!(
-                "{} {}",
-                sort_expression(sort.column),
-                sort_direction(sort.direction)
-            )
-        })
+        .map(|word| escape_like_pattern(&normalize_search(word)))
+        .filter(|word| !word.is_empty())
         .collect::<Vec<_>>();
-    clauses.push(format!("s.id {}", sort_direction(last_sort.direction)));
-
-    Some(clauses.join(", "))
+    (!words.is_empty()).then_some(words)
 }
 
-pub(crate) fn load_songs_page(params: &LoadSongsParams) -> rusqlite::Result<SongsStore> {
-    let (folder, scan_count) = with_conn(|c| {
-        c.query_row(
-            "SELECT folder, scan_count FROM library_meta WHERE id = 1",
-            [],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+macro_rules! analysis_exists {
+    ($statuses:expr) => {
+        exists(
+            analysis_queue::table
+                .filter(analysis_queue::file_hash.eq(songs::file_hash))
+                .filter(analysis_queue::status.eq_any($statuses)),
         )
-    })?;
+    };
+}
 
-    let search_words = params.search.as_deref().and_then(search_words_from_query);
-    let (where_sql, bind_strings) =
-        build_song_where_clause(search_words.as_deref(), &params.filters, &[]);
+macro_rules! any_analysis_exists {
+    () => {
+        exists(analysis_queue::table.filter(analysis_queue::file_hash.eq(songs::file_hash)))
+    };
+}
 
-    let playlist_order = if params
-        .filters
+fn apply_search(mut query: SongQuery, words: &[String]) -> SongQuery {
+    for word in words {
+        let pattern = format!("%{word}%");
+        query = query.filter(
+            search_normalize(songs::title)
+                .like(pattern.clone())
+                .escape('\\')
+                .or(search_normalize(songs::artist)
+                    .like(pattern.clone())
+                    .escape('\\'))
+                .or(search_normalize(songs::album)
+                    .like(pattern.clone())
+                    .escape('\\'))
+                .or(search_normalize(songs::path).like(pattern).escape('\\')),
+        );
+    }
+    query
+}
+
+fn filtered_songs(
+    filters: &LibraryMenuFilters,
+    search_words: Option<&[String]>,
+    extra: ExtraFilter,
+) -> SongQuery {
+    let mut query = songs::table.into_boxed::<Sqlite>();
+
+    if let Some(playlist_id) = filters
         .playlist
         .as_deref()
-        .is_some_and(|p| !p.is_empty())
+        .filter(|value| !value.is_empty())
     {
-        "(SELECT ps.position FROM playlist_songs ps WHERE ps.song_id = s.id AND ps.playlist_id = ?1), "
-    } else {
-        ""
-    };
-    let queue_order = if params.filters.query.as_deref() == Some("queued") {
-        "(SELECT CASE aq.status WHEN 'analyzing' THEN 0 ELSE 1 END FROM analysis_queue aq WHERE aq.file_hash = s.file_hash), (SELECT aq.rowid FROM analysis_queue aq WHERE aq.file_hash = s.file_hash), "
-    } else {
-        ""
-    };
-    let requested_order = params.sort.as_deref().and_then(song_order);
-    let default_filtered_order =
-        format!("{queue_order}{playlist_order}s.artist COLLATE NOCASE, s.title COLLATE NOCASE");
-    let filtered_order = requested_order
-        .as_deref()
-        .unwrap_or(&default_filtered_order);
-    let unfiltered_order = requested_order
-        .as_deref()
-        .unwrap_or("s.artist COLLATE NOCASE, s.title COLLATE NOCASE");
-
-    let processed = if let Some(ref where_sql) = where_sql {
-        let sql = format!(
-            "SELECT payload FROM songs s
-             WHERE {where_sql}
-             ORDER BY {filtered_order}
-             LIMIT {} OFFSET {}",
-            params.take as i64, params.skip as i64
-        );
-        with_conn(|c| {
-            let mut stmt = c.prepare(&sql)?;
-            let rows = stmt.query_map(
-                rusqlite::params_from_iter(bind_strings.iter().map(|s| s.as_str())),
-                load_song_from_payload_column,
-            )?;
-            rows.collect::<Result<Vec<_>, _>>()
-        })?
-    } else {
-        with_conn(|c| {
-            let sql = format!(
-                "SELECT payload FROM songs s
-                 ORDER BY {unfiltered_order}
-                 LIMIT ?1 OFFSET ?2"
-            );
-            let mut stmt = c.prepare(&sql)?;
-            let rows = stmt.query_map(
-                params![params.take as i64, params.skip as i64],
-                load_song_from_payload_column,
-            )?;
-            rows.collect::<Result<Vec<_>, _>>()
-        })?
-    };
-
-    let (processed_count, analyzed_count, analysis_busy_count) =
-        if let Some(ref where_sql) = where_sql {
-            let sql = format!(
-                "SELECT COUNT(*),
-                        COALESCE(SUM(CASE WHEN s.is_analyzed = 1 THEN 1 ELSE 0 END), 0),
-                        COALESCE(SUM(CASE WHEN EXISTS (
-                            SELECT 1 FROM analysis_queue aq
-                            WHERE aq.file_hash = s.file_hash
-                              AND aq.status IN ('queued', 'analyzing')
-                        ) THEN 1 ELSE 0 END), 0)
-                 FROM songs s WHERE {where_sql}"
-            );
-            with_conn(|c| {
-                let (count, analyzed, analysis_busy): (i64, i64, i64) = c.query_row(
-                    &sql,
-                    rusqlite::params_from_iter(bind_strings.iter().map(|s| s.as_str())),
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )?;
-                Ok((count as usize, analyzed as usize, analysis_busy as usize))
-            })?
+        query = query.filter(exists(
+            playlist_songs::table
+                .filter(playlist_songs::song_id.eq(songs::id))
+                .filter(playlist_songs::playlist_id.eq(playlist_id.to_string())),
+        ));
+    }
+    if let Some(artist) = filters.artist.as_deref().filter(|value| !value.is_empty()) {
+        query = query.filter(songs::artist.eq(if artist == "unknown_artist" {
+            "Unknown Artist".to_string()
         } else {
-            with_conn(|c| {
-                let (count, analyzed, analysis_busy): (i64, i64, i64) = c.query_row(
-                    "SELECT COUNT(*),
-                            COALESCE(SUM(CASE WHEN s.is_analyzed = 1 THEN 1 ELSE 0 END), 0),
-                            COALESCE(SUM(CASE WHEN EXISTS (
-                                SELECT 1 FROM analysis_queue aq
-                                WHERE aq.file_hash = s.file_hash
-                                  AND aq.status IN ('queued', 'analyzing')
-                            ) THEN 1 ELSE 0 END), 0)
-                     FROM songs s",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )?;
-                Ok((count as usize, analyzed as usize, analysis_busy as usize))
-            })?
+            artist.to_string()
+        }));
+    }
+    if let Some(album) = filters.album.as_deref().filter(|value| !value.is_empty()) {
+        if album == "unknown_album" {
+            query = query.filter(songs::album.eq("Unknown Album"));
+        } else if let Some((artist, album)) = album.split_once('\u{001f}') {
+            query = query
+                .filter(songs::artist.eq(artist.to_string()))
+                .filter(songs::album.eq(album.to_string()));
+        } else {
+            query = query.filter(songs::album.eq(album.to_string()));
+        }
+    }
+    if let Some(folder) = filters.folder.as_deref().filter(|value| !value.is_empty()) {
+        query = query.filter(instr(songs::path, folder.to_string()).eq(1));
+    }
+    if let Some(genre) = filters.genre.as_deref().filter(|value| !value.is_empty()) {
+        if genre == UNKNOWN_GENRE {
+            query = query.filter(songs::genre.is_null());
+        } else {
+            query = query.filter(songs::genre.eq(genre.to_string()));
+        }
+    }
+    match filters.query.as_deref() {
+        Some("analysed") => query = query.filter(songs::is_analyzed.eq(true)),
+        Some("unanalysed") => query = query.filter(songs::is_analyzed.eq(false)),
+        Some("queued") => query = query.filter(analysis_exists!(["queued", "analyzing"])),
+        Some("videos") => query = query.filter(songs::is_video.eq(true)),
+        Some("usdx") => query = query.filter(songs::transcript_source.eq("usdx")),
+        _ => {}
+    }
+    match filters.status.as_deref() {
+        Some("not_analyzed") => {
+            query = query
+                .filter(songs::is_analyzed.eq(false))
+                .filter(diesel::dsl::not(any_analysis_exists!()));
+        }
+        Some(status @ ("queued" | "analyzing" | "failed")) => {
+            query = query.filter(analysis_exists!([status.to_string()]));
+        }
+        Some("analyzed") => query = query.filter(songs::is_analyzed.eq(true)),
+        _ => {}
+    }
+    if let Some(source) = filters
+        .transcript_source
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        query = query.filter(songs::transcript_source.eq(source.to_string()));
+    }
+    if let Some(words) = filters.search.as_deref().and_then(search_words_from_query) {
+        query = apply_search(query, &words);
+    }
+    if let Some(words) = search_words {
+        query = apply_search(query, words);
+    }
+
+    match extra {
+        ExtraFilter::None => {}
+        ExtraFilter::NotAnalyzed => query = query.filter(songs::is_analyzed.eq(false)),
+        ExtraFilter::Reconciliable => {
+            query = query
+                .filter(songs::is_analyzed.eq(false))
+                .filter(json_extract_text(songs::payload, "$.usdx").is_null())
+                .filter(diesel::dsl::not(analysis_exists!(["queued", "analyzing"])));
+        }
+        ExtraFilter::AnalysisBusy => {
+            query = query.filter(analysis_exists!(["queued", "analyzing"]))
+        }
+        ExtraFilter::Realignable => {
+            query = query
+                .filter(songs::is_analyzed.eq(true))
+                .filter(songs::transcript_source.ne_all(["usdx", "lrc"]));
+        }
+        ExtraFilter::FullReanalyzable => {
+            query = query
+                .filter(songs::is_analyzed.eq(true))
+                .filter(songs::transcript_source.ne("usdx"));
+        }
+        ExtraFilter::Reanalyzable => {
+            query = query.filter(
+                songs::transcript_source
+                    .is_null()
+                    .or(songs::transcript_source.ne("usdx")),
+            );
+        }
+        ExtraFilter::Refreshable => {
+            query = query.filter(json_extract_text(songs::payload, "$.usdx").is_null())
+        }
+    }
+
+    query
+}
+
+fn order_by_sort(mut query: SongQuery, sorts: &[SongSort]) -> SongQuery {
+    for (index, sort) in sorts.iter().enumerate() {
+        let first = index == 0;
+        macro_rules! order {
+            ($expression:expr) => {
+                if first {
+                    query = match sort.direction {
+                        SortDirection::Ascending => query.order_by($expression.asc()),
+                        SortDirection::Descending => query.order_by($expression.desc()),
+                    };
+                } else {
+                    query = match sort.direction {
+                        SortDirection::Ascending => query.then_order_by($expression.asc()),
+                        SortDirection::Descending => query.then_order_by($expression.desc()),
+                    };
+                }
+            };
+        }
+        match sort.column {
+            SongSortColumn::Title => order!(NoCase::new(songs::title)),
+            SongSortColumn::Artist => order!(NoCase::new(songs::artist)),
+            SongSortColumn::Album => order!(NoCase::new(songs::album)),
+            SongSortColumn::Duration => {
+                order!(CastInteger::new(CastOpen::new(songs::duration_secs)))
+            }
+            SongSortColumn::Status => {
+                let status = case_when(
+                    analysis_exists!(["analyzing"]),
+                    0_i32.into_sql::<diesel::sql_types::Integer>(),
+                )
+                .when(analysis_exists!(["failed"]), 10_i32)
+                .when(
+                    songs::is_analyzed
+                        .eq(false)
+                        .and(diesel::dsl::not(any_analysis_exists!())),
+                    20_i32,
+                )
+                .when(analysis_exists!(["queued"]), 30_i32)
+                .when(songs::transcript_source.eq("lyrics"), 40_i32)
+                .when(
+                    songs::transcript_source
+                        .eq("generated")
+                        .or(songs::transcript_source.is_null()),
+                    41_i32,
+                )
+                .when(songs::transcript_source.eq("lrc"), 42_i32)
+                .when(songs::transcript_source.eq("usdx"), 43_i32)
+                .otherwise(44_i32);
+                order!(status);
+            }
+        }
+    }
+    if let Some(last) = sorts.last() {
+        query = match last.direction {
+            SortDirection::Ascending => query.then_order_by(songs::id.asc()),
+            SortDirection::Descending => query.then_order_by(songs::id.desc()),
         };
+    }
+    query
+}
+
+fn default_order(mut query: SongQuery, filters: &LibraryMenuFilters) -> SongQuery {
+    if filters.query.as_deref() == Some("queued") {
+        let queue_status = analysis_queue::table
+            .filter(analysis_queue::file_hash.eq(songs::file_hash))
+            .select(
+                case_when(
+                    analysis_queue::status.eq("analyzing"),
+                    0_i32.into_sql::<diesel::sql_types::Integer>(),
+                )
+                .otherwise(1_i32),
+            )
+            .single_value();
+        let queue_rowid = analysis_queue::table
+            .filter(analysis_queue::file_hash.eq(songs::file_hash))
+            .select(analysis_queue::rowid)
+            .single_value();
+        query = query
+            .order_by(queue_status.asc())
+            .then_order_by(queue_rowid.asc());
+    }
+    if let Some(playlist_id) = filters
+        .playlist
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        let position = playlist_songs::table
+            .filter(playlist_songs::song_id.eq(songs::id))
+            .filter(playlist_songs::playlist_id.eq(playlist_id.to_string()))
+            .select(playlist_songs::position)
+            .single_value();
+        query = if filters.query.as_deref() == Some("queued") {
+            query.then_order_by(position.asc())
+        } else {
+            query.order_by(position.asc())
+        };
+    }
+    if filters.query.as_deref() == Some("queued")
+        || filters
+            .playlist
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+    {
+        query
+            .then_order_by(NoCase::new(songs::artist).asc())
+            .then_order_by(NoCase::new(songs::title).asc())
+    } else {
+        query
+            .order_by(NoCase::new(songs::artist).asc())
+            .then_order_by(NoCase::new(songs::title).asc())
+    }
+}
+
+fn iteration_order(mut query: SongQuery, filters: &LibraryMenuFilters) -> SongQuery {
+    if let Some(playlist_id) = filters
+        .playlist
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        let position = playlist_songs::table
+            .filter(playlist_songs::song_id.eq(songs::id))
+            .filter(playlist_songs::playlist_id.eq(playlist_id.to_string()))
+            .select(playlist_songs::position)
+            .single_value();
+        query = query.order_by(position.asc());
+        query
+            .then_order_by(NoCase::new(songs::artist).asc())
+            .then_order_by(NoCase::new(songs::title).asc())
+    } else {
+        query
+            .order_by(NoCase::new(songs::artist).asc())
+            .then_order_by(NoCase::new(songs::title).asc())
+    }
+}
+
+fn deserialize_payloads(payloads: Vec<String>) -> Result<Vec<Song>, NightingaleError> {
+    payloads
+        .into_iter()
+        .map(|payload| Ok(serde_json::from_str(&payload)?))
+        .collect()
+}
+
+pub(crate) fn load_songs_page(params: &LoadSongsParams) -> Result<SongsStore, NightingaleError> {
+    let (folder, scan_count) = with_conn(|conn| {
+        Ok(library_meta::table
+            .find(1_i64)
+            .select((library_meta::folder, library_meta::scan_count))
+            .first::<(String, i64)>(conn)?)
+    })?;
+    let search_words = params.search.as_deref().and_then(search_words_from_query);
+
+    let processed = with_conn(|conn| {
+        let query = filtered_songs(&params.filters, search_words.as_deref(), ExtraFilter::None);
+        let query = if let Some(sorts) = params.sort.as_deref().filter(|sorts| !sorts.is_empty()) {
+            order_by_sort(query, sorts)
+        } else {
+            default_order(query, &params.filters)
+        };
+        let payloads = query
+            .select(songs::payload)
+            .limit(params.take as i64)
+            .offset(params.skip as i64)
+            .load::<String>(conn)?;
+        deserialize_payloads(payloads)
+    })?;
+
+    let (processed_count, analyzed_count, analysis_busy_count) = with_conn(|conn| {
+        let processed = filtered_songs(&params.filters, search_words.as_deref(), ExtraFilter::None)
+            .count()
+            .get_result::<i64>(conn)?;
+        let analyzed = filtered_songs(&params.filters, search_words.as_deref(), ExtraFilter::None)
+            .filter(songs::is_analyzed.eq(true))
+            .count()
+            .get_result::<i64>(conn)?;
+        let analysis_busy =
+            filtered_songs(&params.filters, search_words.as_deref(), ExtraFilter::None)
+                .filter(analysis_exists!(["queued", "analyzing"]))
+                .count()
+                .get_result::<i64>(conn)?;
+        Ok((
+            processed as usize,
+            analyzed as usize,
+            analysis_busy as usize,
+        ))
+    })?;
 
     Ok(SongsStore {
         count: scan_count as usize,
@@ -399,77 +451,42 @@ pub(crate) fn load_songs_page(params: &LoadSongsParams) -> rusqlite::Result<Song
 
 fn iter_file_hashes_filtered(
     filters: &LibraryMenuFilters,
-    extra_where_parts: &[&str],
-) -> rusqlite::Result<Vec<String>> {
-    let (where_sql, bind_strings) = build_song_where_clause(None, filters, extra_where_parts);
-
-    if let Some(where_sql) = where_sql {
-        let playlist_order = if filters.playlist.as_deref().is_some_and(|p| !p.is_empty()) {
-            "(SELECT ps.position FROM playlist_songs ps WHERE ps.song_id = s.id AND ps.playlist_id = ?1), "
-        } else {
-            ""
-        };
-        let sql = format!(
-            "SELECT s.file_hash FROM songs s
-             WHERE {where_sql}
-             ORDER BY {playlist_order}s.artist COLLATE NOCASE, s.title COLLATE NOCASE"
-        );
-        with_conn(|c| {
-            let mut stmt = c.prepare(&sql)?;
-            let rows = stmt.query_map(
-                rusqlite::params_from_iter(bind_strings.iter().map(|s| s.as_str())),
-                |r| r.get(0),
-            )?;
-            rows.collect()
-        })
-    } else {
-        with_conn(|c| {
-            let mut stmt = c.prepare(
-                "SELECT file_hash FROM songs ORDER BY artist COLLATE NOCASE, title COLLATE NOCASE",
-            )?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
-            rows.collect()
-        })
-    }
+    extra: ExtraFilter,
+) -> Result<Vec<String>, NightingaleError> {
+    with_conn(|conn| {
+        let query = filtered_songs(filters, None, extra);
+        Ok(iteration_order(query, filters)
+            .select(songs::file_hash)
+            .load(conn)?)
+    })
 }
 
 pub(crate) fn iter_file_hashes_filtered_not_analyzed(
     filters: &LibraryMenuFilters,
-) -> rusqlite::Result<Vec<String>> {
-    iter_file_hashes_filtered(filters, &["s.is_analyzed = 0"])
+) -> Result<Vec<String>, NightingaleError> {
+    iter_file_hashes_filtered(filters, ExtraFilter::NotAnalyzed)
+}
+
+pub(crate) fn iter_file_hashes_reconcilable() -> Result<Vec<String>, NightingaleError> {
+    iter_file_hashes_filtered(&LibraryMenuFilters::default(), ExtraFilter::Reconciliable)
 }
 
 pub(crate) fn iter_file_hashes_filtered_analysis_busy(
     filters: &LibraryMenuFilters,
-) -> rusqlite::Result<Vec<String>> {
-    iter_file_hashes_filtered(
-        filters,
-        &[
-            "EXISTS (SELECT 1 FROM analysis_queue aq WHERE aq.file_hash = s.file_hash AND aq.status IN ('queued', 'analyzing'))",
-        ],
-    )
+) -> Result<Vec<String>, NightingaleError> {
+    iter_file_hashes_filtered(filters, ExtraFilter::AnalysisBusy)
 }
 
 pub(crate) fn iter_file_hashes_filtered_realignable(
     filters: &LibraryMenuFilters,
-) -> rusqlite::Result<Vec<String>> {
-    iter_file_hashes_filtered(
-        filters,
-        &[
-            "s.is_analyzed = 1",
-            "s.transcript_source NOT IN ('usdx', 'lrc')",
-        ],
-    )
+) -> Result<Vec<String>, NightingaleError> {
+    iter_file_hashes_filtered(filters, ExtraFilter::Realignable)
 }
 
-/// Unlike `iter_file_hashes_filtered_realignable`, includes LRC-provided songs.
 pub(crate) fn iter_file_hashes_filtered_full_reanalyzable(
     filters: &LibraryMenuFilters,
-) -> rusqlite::Result<Vec<String>> {
-    iter_file_hashes_filtered(
-        filters,
-        &["s.is_analyzed = 1", "s.transcript_source != 'usdx'"],
-    )
+) -> Result<Vec<String>, NightingaleError> {
+    iter_file_hashes_filtered(filters, ExtraFilter::FullReanalyzable)
 }
 
 /// File hashes for every song matching `filters` that can be (re)analyzed,
@@ -478,109 +495,220 @@ pub(crate) fn iter_file_hashes_filtered_full_reanalyzable(
 /// current `is_analyzed` flag.
 pub(crate) fn iter_file_hashes_filtered_reanalyzable(
     filters: &LibraryMenuFilters,
-) -> rusqlite::Result<Vec<String>> {
-    iter_file_hashes_filtered(
-        filters,
-        &["(s.transcript_source IS NULL OR s.transcript_source != 'usdx')"],
-    )
+) -> Result<Vec<String>, NightingaleError> {
+    iter_file_hashes_filtered(filters, ExtraFilter::Reanalyzable)
 }
 
 pub(crate) fn iter_file_hashes_filtered_refreshable(
     filters: &LibraryMenuFilters,
-) -> rusqlite::Result<Vec<String>> {
-    iter_file_hashes_filtered(filters, &["json_extract(s.payload, '$.usdx') IS NULL"])
+) -> Result<Vec<String>, NightingaleError> {
+    iter_file_hashes_filtered(filters, ExtraFilter::Refreshable)
 }
 
-pub(crate) fn query_library_menu_items() -> rusqlite::Result<LibraryMenuItems> {
-    with_conn(|c| {
-        let (
-            total,
-            analysed_total,
-            unanalysed_total,
-            queued_total,
-            analysing_total,
-            video_total,
-            video_analysed,
-            video_queued,
-            video_analysing,
-            usdx_total,
-            usdx_analysed,
-            usdx_queued,
-            usdx_analysing,
-        ): (
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-        ) = c
-            .query_row(
-                "SELECT
-                    (SELECT COUNT(*) FROM songs),
-                    (SELECT COUNT(*) FROM songs WHERE is_analyzed = 1),
-                    (SELECT COUNT(*) FROM songs WHERE is_analyzed = 0),
-                    (SELECT COUNT(*) FROM analysis_queue WHERE status = 'queued'),
-                    (SELECT COUNT(*) FROM analysis_queue WHERE status = 'analyzing'),
-                    (SELECT COUNT(*) FROM songs WHERE is_video = 1),
-                    (SELECT COUNT(*) FROM songs WHERE is_video = 1 AND is_analyzed = 1),
-                    (SELECT COUNT(*) FROM songs s JOIN analysis_queue aq ON aq.file_hash = s.file_hash WHERE s.is_video = 1 AND aq.status = 'queued'),
-                    (SELECT COUNT(*) FROM songs s JOIN analysis_queue aq ON aq.file_hash = s.file_hash WHERE s.is_video = 1 AND aq.status = 'analyzing'),
-                    (SELECT COUNT(*) FROM songs WHERE transcript_source = 'usdx'),
-                    (SELECT COUNT(*) FROM songs WHERE transcript_source = 'usdx' AND is_analyzed = 1),
-                    (SELECT COUNT(*) FROM songs s JOIN analysis_queue aq ON aq.file_hash = s.file_hash WHERE s.transcript_source = 'usdx' AND aq.status = 'queued'),
-                    (SELECT COUNT(*) FROM songs s JOIN analysis_queue aq ON aq.file_hash = s.file_hash WHERE s.transcript_source = 'usdx' AND aq.status = 'analyzing')",
-                [],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
-                        r.get(8)?,
-                        r.get(9)?,
-                        r.get(10)?,
-                        r.get(11)?,
-                        r.get(12)?,
-                    ))
-                },
-            )?;
+#[derive(Default)]
+struct MenuCounts {
+    count: u64,
+    analyzed: u64,
+    queued: u64,
+    analyzing: u64,
+}
 
+impl MenuCounts {
+    fn add(&mut self, analyzed: bool, status: Option<&str>) {
+        self.count += 1;
+        self.analyzed += u64::from(analyzed);
+        self.queued += u64::from(status == Some("queued"));
+        self.analyzing += u64::from(status == Some("analyzing"));
+    }
+
+    fn item(&self, value: String, label: String) -> LibraryMenuItem {
+        LibraryMenuItem {
+            value,
+            label,
+            analysed_count: self.analyzed,
+            queued_count: self.queued,
+            analysing_count: self.analyzing,
+            count: self.count,
+            depth: None,
+        }
+    }
+}
+
+const PATH_SEPARATORS: [char; 2] = ['/', '\\'];
+
+struct FolderEntry {
+    prefix: String,
+    name: String,
+    depth: u32,
+    counts: MenuCounts,
+}
+
+/// Folders containing `path` below the library `root`, outermost first, as
+/// `(path prefix ending in its separator, folder name)`. The prefix is cut from
+/// `path` itself so it matches the stored paths' exact separators and casing.
+fn folder_prefixes<'a>(path: &'a str, root: &str) -> Vec<(&'a str, &'a str)> {
+    let root = root.trim_end_matches(PATH_SEPARATORS);
+    let Some(rest) = path.strip_prefix(root).filter(|_| !root.is_empty()) else {
+        return Vec::new();
+    };
+    if !rest.starts_with(PATH_SEPARATORS) {
+        return Vec::new();
+    }
+    let offset = path.len() - rest.len() + 1;
+    let mut folders = Vec::new();
+    let mut start = offset;
+    for (index, ch) in path[offset..].char_indices() {
+        if PATH_SEPARATORS.contains(&ch) {
+            let end = offset + index;
+            if end > start {
+                folders.push((&path[..=end], &path[start..end]));
+            }
+            start = end + 1;
+        }
+    }
+    folders
+}
+
+pub(crate) fn query_library_menu_items() -> Result<LibraryMenuItems, NightingaleError> {
+    with_conn(|conn| {
+        let song_rows = songs::table
+            .left_join(analysis_queue::table.on(analysis_queue::file_hash.eq(songs::file_hash)))
+            .select((
+                songs::path,
+                songs::artist,
+                songs::album,
+                songs::genre,
+                songs::is_analyzed,
+                songs::is_video,
+                songs::transcript_source,
+                analysis_queue::status.nullable(),
+            ))
+            .order((NoCase::new(songs::artist), NoCase::new(songs::album)))
+            .load::<(
+                String,
+                String,
+                String,
+                Option<String>,
+                bool,
+                bool,
+                Option<String>,
+                Option<String>,
+            )>(conn)?;
+        let queue_statuses = analysis_queue::table
+            .select(analysis_queue::status)
+            .load::<String>(conn)?;
+        let root = library_meta::table
+            .find(1_i64)
+            .select(library_meta::folder)
+            .first::<String>(conn)
+            .optional()?
+            .unwrap_or_default();
+
+        let mut all = MenuCounts::default();
+        let mut videos = MenuCounts::default();
+        let mut usdx = MenuCounts::default();
+        let mut unknown_artist = MenuCounts::default();
+        let mut unknown_album = MenuCounts::default();
+        let mut artist_order = Vec::new();
+        let mut artist_counts = HashMap::<String, MenuCounts>::new();
+        let mut album_order = Vec::new();
+        let mut album_counts = HashMap::<(String, String), MenuCounts>::new();
+        let mut genre_order = Vec::new();
+        let mut genre_counts = HashMap::<String, MenuCounts>::new();
+        let mut folder_counts = BTreeMap::<Vec<(String, String)>, FolderEntry>::new();
+
+        for (path, artist, album, genre, analyzed, is_video, transcript_source, status) in song_rows
+        {
+            all.add(analyzed, status.as_deref());
+            let genre_key = genre
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| UNKNOWN_GENRE.to_string());
+            if !genre_counts.contains_key(&genre_key) {
+                genre_order.push(genre_key.clone());
+            }
+            genre_counts
+                .entry(genre_key)
+                .or_default()
+                .add(analyzed, status.as_deref());
+            let mut folder_key = Vec::new();
+            for (depth, (prefix, name)) in folder_prefixes(&path, &root).into_iter().enumerate() {
+                folder_key.push((name.to_lowercase(), name.to_string()));
+                folder_counts
+                    .entry(folder_key.clone())
+                    .or_insert_with(|| FolderEntry {
+                        prefix: prefix.to_string(),
+                        name: name.to_string(),
+                        depth: u32::try_from(depth).unwrap_or(u32::MAX),
+                        counts: MenuCounts::default(),
+                    })
+                    .counts
+                    .add(analyzed, status.as_deref());
+            }
+            if is_video {
+                videos.add(analyzed, status.as_deref());
+            }
+            if transcript_source.as_deref() == Some("usdx") {
+                usdx.add(analyzed, status.as_deref());
+            }
+            if artist == "Unknown Artist" {
+                unknown_artist.add(analyzed, status.as_deref());
+            }
+            if album == "Unknown Album" {
+                unknown_album.add(analyzed, status.as_deref());
+            }
+            if !artist_counts.contains_key(&artist) {
+                artist_order.push(artist.clone());
+            }
+            artist_counts
+                .entry(artist.clone())
+                .or_default()
+                .add(analyzed, status.as_deref());
+
+            let album_key = (artist, album);
+            if !album_counts.contains_key(&album_key) {
+                album_order.push(album_key.clone());
+            }
+            album_counts
+                .entry(album_key)
+                .or_default()
+                .add(analyzed, status.as_deref());
+        }
+
+        let queued_total = queue_statuses
+            .iter()
+            .filter(|status| status.as_str() == "queued")
+            .count() as u64;
+        let analyzing_total = queue_statuses
+            .iter()
+            .filter(|status| status.as_str() == "analyzing")
+            .count() as u64;
         let hot = vec![
             LibraryMenuItem {
                 value: "all".into(),
                 label: "All".into(),
-                analysed_count: analysed_total as u64,
-                queued_count: queued_total as u64,
-                analysing_count: analysing_total as u64,
-                count: total as u64,
+                analysed_count: all.analyzed,
+                queued_count: queued_total,
+                analysing_count: analyzing_total,
+                count: all.count,
+                depth: None,
             },
             LibraryMenuItem {
                 value: "queued".into(),
                 label: "Queued".into(),
                 analysed_count: 0,
-                queued_count: queued_total as u64,
-                analysing_count: analysing_total as u64,
-                count: (queued_total + analysing_total) as u64,
+                queued_count: queued_total,
+                analysing_count: analyzing_total,
+                count: queued_total + analyzing_total,
+                depth: None,
             },
             LibraryMenuItem {
                 value: "analysed".into(),
                 label: "Analysed".into(),
-                analysed_count: analysed_total as u64,
+                analysed_count: all.analyzed,
                 queued_count: 0,
                 analysing_count: 0,
-                count: analysed_total as u64,
+                count: all.analyzed,
+                depth: None,
             },
             LibraryMenuItem {
                 value: "unanalysed".into(),
@@ -588,163 +716,103 @@ pub(crate) fn query_library_menu_items() -> rusqlite::Result<LibraryMenuItems> {
                 analysed_count: 0,
                 queued_count: 0,
                 analysing_count: 0,
-                count: unanalysed_total as u64,
+                count: all.count - all.analyzed,
+                depth: None,
             },
-            LibraryMenuItem {
-                value: "videos".into(),
-                label: "Videos".into(),
-                analysed_count: video_analysed as u64,
-                queued_count: video_queued as u64,
-                analysing_count: video_analysing as u64,
-                count: video_total as u64,
-            },
-            LibraryMenuItem {
-                value: "usdx".into(),
-                label: "USDX".into(),
-                analysed_count: usdx_analysed as u64,
-                queued_count: usdx_queued as u64,
-                analysing_count: usdx_analysing as u64,
-                count: usdx_total as u64,
-            },
+            videos.item("videos".into(), "Videos".into()),
+            usdx.item("usdx".into(), "USDX".into()),
         ];
-
-        let (unknown_artist_cnt, unknown_artist_an, unknown_artist_q, unknown_artist_ing): (
-            i64,
-            i64,
-            i64,
-            i64,
-        ) = c.query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN s.is_analyzed = 1 THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN aq.status = 'queued' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN aq.status = 'analyzing' THEN 1 ELSE 0 END), 0)
-             FROM songs s LEFT JOIN analysis_queue aq ON aq.file_hash = s.file_hash
-             WHERE s.artist = 'Unknown Artist'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )?;
-
-        let (unknown_album_cnt, unknown_album_an, unknown_album_q, unknown_album_ing): (
-            i64,
-            i64,
-            i64,
-            i64,
-        ) = c.query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN s.is_analyzed = 1 THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN aq.status = 'queued' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN aq.status = 'analyzing' THEN 1 ELSE 0 END), 0)
-             FROM songs s LEFT JOIN analysis_queue aq ON aq.file_hash = s.file_hash
-             WHERE s.album = 'Unknown Album'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )?;
-
         let no_metadata = vec![
-            LibraryMenuItem {
-                value: "unknown_artist".into(),
-                label: "Unknown Artist".into(),
-                analysed_count: unknown_artist_an as u64,
-                queued_count: unknown_artist_q as u64,
-                analysing_count: unknown_artist_ing as u64,
-                count: unknown_artist_cnt as u64,
-            },
-            LibraryMenuItem {
-                value: "unknown_album".into(),
-                label: "Unknown Album".into(),
-                analysed_count: unknown_album_an as u64,
-                queued_count: unknown_album_q as u64,
-                analysing_count: unknown_album_ing as u64,
-                count: unknown_album_cnt as u64,
-            },
+            unknown_artist.item("unknown_artist".into(), "Unknown Artist".into()),
+            unknown_album.item("unknown_album".into(), "Unknown Album".into()),
         ];
+        let artists = artist_order
+            .into_iter()
+            .map(|artist| {
+                artist_counts
+                    .remove(&artist)
+                    .unwrap_or_default()
+                    .item(artist.clone(), artist)
+            })
+            .collect();
+        let albums = album_order
+            .into_iter()
+            .map(|(artist, album)| {
+                album_counts
+                    .remove(&(artist.clone(), album.clone()))
+                    .unwrap_or_default()
+                    .item(
+                        format!("{artist}\x1f{album}"),
+                        format!("{album} — {artist}"),
+                    )
+            })
+            .collect();
 
-        let mut stmt = c.prepare(
-            "SELECT s.artist, COUNT(*) AS cnt,
-                    COALESCE(SUM(CASE WHEN s.is_analyzed = 1 THEN 1 ELSE 0 END), 0) AS analysed,
-                    COALESCE(SUM(CASE WHEN aq.status = 'queued' THEN 1 ELSE 0 END), 0) AS queued,
-                    COALESCE(SUM(CASE WHEN aq.status = 'analyzing' THEN 1 ELSE 0 END), 0) AS analysing
-             FROM songs s LEFT JOIN analysis_queue aq ON aq.file_hash = s.file_hash
-             GROUP BY s.artist
-             ORDER BY s.artist COLLATE NOCASE",
-        )?;
-        let artists: Vec<LibraryMenuItem> = stmt
-            .query_map([], |r| {
-                let artist: String = r.get(0)?;
-                let cnt: i64 = r.get(1)?;
-                let analysed: i64 = r.get(2)?;
-                let queued: i64 = r.get(3)?;
-                let analysing: i64 = r.get(4)?;
-                Ok(LibraryMenuItem {
-                    value: artist.clone(),
-                    label: artist,
-                    analysed_count: analysed as u64,
-                    queued_count: queued as u64,
-                    analysing_count: analysing as u64,
-                    count: cnt as u64,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        genre_order.sort_by_key(|genre| genre.to_lowercase());
+        let genres = genre_order
+            .into_iter()
+            .map(|genre| {
+                let label = if genre == UNKNOWN_GENRE {
+                    "Unknown Genre".to_string()
+                } else {
+                    genre.clone()
+                };
+                genre_counts
+                    .remove(&genre)
+                    .unwrap_or_default()
+                    .item(genre, label)
+            })
+            .collect();
 
-        let mut stmt = c.prepare(
-            "SELECT s.artist, s.album, COUNT(*) AS cnt,
-                    COALESCE(SUM(CASE WHEN s.is_analyzed = 1 THEN 1 ELSE 0 END), 0) AS analysed,
-                    COALESCE(SUM(CASE WHEN aq.status = 'queued' THEN 1 ELSE 0 END), 0) AS queued,
-                    COALESCE(SUM(CASE WHEN aq.status = 'analyzing' THEN 1 ELSE 0 END), 0) AS analysing
-             FROM songs s LEFT JOIN analysis_queue aq ON aq.file_hash = s.file_hash
-             GROUP BY s.artist, s.album
-             ORDER BY s.artist COLLATE NOCASE, s.album COLLATE NOCASE",
-        )?;
-        let albums: Vec<LibraryMenuItem> = stmt
-            .query_map([], |r| {
-                let artist: String = r.get(0)?;
-                let album: String = r.get(1)?;
-                let cnt: i64 = r.get(2)?;
-                let analysed: i64 = r.get(3)?;
-                let queued: i64 = r.get(4)?;
-                let analysing: i64 = r.get(5)?;
-                Ok(LibraryMenuItem {
-                    value: format!("{artist}\x1f{album}"),
-                    label: format!("{album} — {artist}"),
-                    analysed_count: analysed as u64,
-                    queued_count: queued as u64,
-                    analysing_count: analysing as u64,
-                    count: cnt as u64,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let playlist_rows = playlists::table
+            .inner_join(playlist_songs::table.on(playlist_songs::playlist_id.eq(playlists::id)))
+            .inner_join(songs::table.on(songs::id.eq(playlist_songs::song_id)))
+            .left_join(analysis_queue::table.on(analysis_queue::file_hash.eq(songs::file_hash)))
+            .select((
+                playlists::id,
+                playlists::name,
+                songs::is_analyzed,
+                analysis_queue::status.nullable(),
+            ))
+            .order(NoCase::new(playlists::name))
+            .load::<(String, String, bool, Option<String>)>(conn)?;
+        let mut playlist_order = Vec::new();
+        let mut playlist_counts = HashMap::<String, (String, MenuCounts)>::new();
+        for (id, name, analyzed, status) in playlist_rows {
+            if !playlist_counts.contains_key(&id) {
+                playlist_order.push(id.clone());
+            }
+            playlist_counts
+                .entry(id)
+                .or_insert_with(|| (name, MenuCounts::default()))
+                .1
+                .add(analyzed, status.as_deref());
+        }
+        let playlists = playlist_order
+            .into_iter()
+            .filter_map(|id| {
+                playlist_counts
+                    .remove(&id)
+                    .map(|(name, counts)| counts.item(id, name))
+            })
+            .collect();
 
-        let mut stmt = c.prepare(
-            "SELECT p.id, p.name, COUNT(ps.song_id) AS cnt,
-                    COALESCE(SUM(CASE WHEN s.is_analyzed = 1 THEN 1 ELSE 0 END), 0) AS analysed,
-                    COALESCE(SUM(CASE WHEN aq.status = 'queued' THEN 1 ELSE 0 END), 0) AS queued,
-                    COALESCE(SUM(CASE WHEN aq.status = 'analyzing' THEN 1 ELSE 0 END), 0) AS analysing
-             FROM playlists p
-             JOIN playlist_songs ps ON ps.playlist_id = p.id
-             JOIN songs s ON s.id = ps.song_id
-             LEFT JOIN analysis_queue aq ON aq.file_hash = s.file_hash
-             GROUP BY p.id, p.name
-             ORDER BY p.name COLLATE NOCASE",
-        )?;
-        let playlists: Vec<LibraryMenuItem> = stmt
-            .query_map([], |r| {
-                Ok(LibraryMenuItem {
-                    value: r.get(0)?,
-                    label: r.get(1)?,
-                    count: r.get::<_, i64>(2)? as u64,
-                    analysed_count: r.get::<_, i64>(3)? as u64,
-                    queued_count: r.get::<_, i64>(4)? as u64,
-                    analysing_count: r.get::<_, i64>(5)? as u64,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let folders = folder_counts
+            .into_values()
+            .map(|entry| LibraryMenuItem {
+                depth: Some(entry.depth),
+                ..entry.counts.item(entry.prefix, entry.name)
+            })
+            .collect();
 
         Ok(LibraryMenuItems {
             hot,
             no_metadata,
             artists,
             albums,
+            genres,
             playlists,
+            folders,
         })
     })
 }
