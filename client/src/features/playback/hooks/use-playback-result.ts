@@ -1,6 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import successSoundUrl from '@/assets/sounds/success.mp3';
@@ -24,24 +23,6 @@ import { defaultPlayerColor, type PlayerColor } from '@/shared/player-colors';
 import { PROFILES } from '@/shared/query-keys';
 import type { ScoreRecord } from '@/types/ScoreRecord';
 import type { Song } from '@/types/Song';
-
-const KARAOKE_JOIN_INTENT_KEY = 'nightingale.karaoke.join-intent';
-
-function shouldReturnToHostRoute(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  try {
-    const raw = window.localStorage.getItem(KARAOKE_JOIN_INTENT_KEY);
-    if (!raw) {
-      return false;
-    }
-    const parsed = JSON.parse(raw) as { asHost?: unknown };
-    return parsed.asHost === true;
-  } catch {
-    return false;
-  }
-}
 
 export type PlaybackPlayerResult = {
   id: string;
@@ -98,13 +79,13 @@ export function usePlaybackResult(
   song: Song,
   queuePlayback: boolean,
   players: readonly PlaybackPlayer[],
+  booth = false,
 ): PlaybackResult {
   const fileHash = song.file_hash;
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: profileData, isLoading: profilesLoading } = useProfiles();
   const { data: entries = [] } = usePlaybackQueueQuery();
-  const { isPreparing, playNext } = useStartNextPlaybackQueueSong(entries);
+  const { isPreparing, playNext } = useStartNextPlaybackQueueSong(entries, { booth });
 
   const { isFinished, masterVolume } = usePlaybackTransportState();
   const { handleExit } = usePlaybackTransportActions();
@@ -127,13 +108,10 @@ export function usePlaybackResult(
     finishHandledRef.current = true;
     clearSkipOutroPending();
 
-    const returnToHost = shouldReturnToHostRoute();
-    const returnRoute = returnToHost ? '/host?autoNext=1' : '/';
-
-    // Venue flow: host sessions should move straight back to host control,
-    // where the next queued song can auto-launch without result interruptions.
-    if (returnToHost) {
-      void navigate(returnRoute, { replace: true });
+    // The booth announces the next singer itself, so a song it started hands
+    // the screen straight back instead of stopping on a results dialog.
+    if (booth) {
+      handleExit();
       return;
     }
 
@@ -172,6 +150,7 @@ export function usePlaybackResult(
       setShowResult(true);
     })();
   }, [
+    booth,
     clearSkipOutroPending,
     fileHash,
     handleExit,
@@ -179,7 +158,6 @@ export function usePlaybackResult(
     micPlayersRef,
     multiplayer,
     profileData?.active,
-    navigate,
     profilesLoading,
     queryClient,
     queuePlayback,

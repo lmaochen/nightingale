@@ -16,7 +16,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { GripVerticalIcon, Trash2Icon } from 'lucide-react';
+import { GripVerticalIcon, MicVocalIcon, Trash2Icon } from 'lucide-react';
 
 import type { PlaybackQueueEntry } from '@/bridge/playback-queue';
 import { AlbumArt } from '@/features/library/components/song/album-art';
@@ -34,6 +34,12 @@ type QueueListProps = {
    * desktop sidebar keeps a dedicated handle instead.
    */
   dragFromRow?: boolean;
+  /** Reordering is offered unless the viewer may not steer the queue. */
+  sortable?: boolean;
+  /** Which entries the viewer may remove; everything by default. */
+  canRemove?: (entry: PlaybackQueueEntry) => boolean;
+  /** Marks this guest's own requests instead of repeating their name. */
+  viewerGuestId?: string;
 };
 
 type QueueItemProps = {
@@ -41,15 +47,59 @@ type QueueItemProps = {
   index: number;
   disabled: boolean;
   onRemove: (id: string) => void;
-  dragFromRow: boolean;
+  drag: 'row' | 'handle' | 'none';
+  removable: boolean;
+  viewerGuestId: string | undefined;
 };
 
-function QueueItem({ entry, index, disabled, onRemove, dragFromRow }: QueueItemProps) {
+function Requester({
+  entry,
+  viewerGuestId,
+}: {
+  entry: PlaybackQueueEntry;
+  viewerGuestId: string | undefined;
+}) {
+  if (entry.requestedBy === null) {
+    return null;
+  }
+
+  return (
+    <p className="flex min-w-0 items-center gap-1 text-xs text-primary">
+      <MicVocalIcon className="size-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">
+        {entry.requestedBy.id === viewerGuestId
+          ? t('party.queue.requestedByYou')
+          : entry.requestedBy.name}
+      </span>
+    </p>
+  );
+}
+
+function rowDragClass(rowDrags: boolean, disabled: boolean): string | false {
+  return (
+    rowDrags &&
+    cn(
+      'focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none',
+      disabled ? 'cursor-default' : 'cursor-grab active:cursor-grabbing',
+    )
+  );
+}
+
+function QueueItem({
+  entry,
+  index,
+  disabled,
+  onRemove,
+  drag,
+  removable,
+  viewerGuestId,
+}: QueueItemProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.id,
-    disabled,
+    disabled: disabled || drag === 'none',
   });
-  const rowDrag = dragFromRow
+  const rowDrags = drag === 'row';
+  const rowDrag = rowDrags
     ? {
         ...listeners,
         tabIndex: disabled ? undefined : 0,
@@ -65,12 +115,11 @@ function QueueItem({ entry, index, disabled, onRemove, dragFromRow }: QueueItemP
       className={cn(
         'flex items-center gap-2 bg-background py-2 first:pt-0 last:pb-0',
         isDragging && 'relative z-10 opacity-60',
-        dragFromRow && 'focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none',
-        dragFromRow && (disabled ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'),
+        rowDragClass(rowDrags, disabled),
       )}
       {...rowDrag}
     >
-      {dragFromRow ? null : (
+      {drag === 'handle' ? (
         <button
           type="button"
           disabled={disabled}
@@ -82,7 +131,7 @@ function QueueItem({ entry, index, disabled, onRemove, dragFromRow }: QueueItemP
         >
           <GripVerticalIcon className="size-4" />
         </button>
-      )}
+      ) : null}
       <AlbumArt song={entry.song} className="size-10 rounded-sm" />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center text-sm font-medium">
@@ -94,16 +143,19 @@ function QueueItem({ entry, index, disabled, onRemove, dragFromRow }: QueueItemP
           ) : null}
         </div>
         <p className="truncate text-xs text-muted-foreground">{entry.song.artist || '—'}</p>
+        <Requester entry={entry} viewerGuestId={viewerGuestId} />
       </div>
-      <Button
-        variant="ghost"
-        size="icon-lg"
-        disabled={disabled}
-        onClick={() => onRemove(entry.id)}
-        aria-label={t('playbackQueue.removeLabel', { title: entry.song.title })}
-      >
-        <Trash2Icon />
-      </Button>
+      {removable ? (
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          disabled={disabled}
+          onClick={() => onRemove(entry.id)}
+          aria-label={t('playbackQueue.removeLabel', { title: entry.song.title })}
+        >
+          <Trash2Icon />
+        </Button>
+      ) : null}
     </li>
   );
 }
@@ -114,6 +166,9 @@ export function QueueList({
   onMove,
   onRemove,
   dragFromRow = false,
+  sortable = true,
+  canRemove,
+  viewerGuestId,
 }: QueueListProps) {
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 6 } });
   const mouseSensor = useSensor(MouseSensor, { activationConstraint: { distance: 6 } });
@@ -138,6 +193,8 @@ export function QueueList({
     }
   };
 
+  const drag = dragFromRow ? 'row' : 'handle';
+
   if (entries.length === 0) {
     return (
       <p className="py-8 text-center text-sm text-muted-foreground">
@@ -160,7 +217,9 @@ export function QueueList({
               index={index}
               disabled={disabled}
               onRemove={onRemove}
-              dragFromRow={dragFromRow}
+              drag={sortable ? drag : 'none'}
+              removable={canRemove === undefined || canRemove(entry)}
+              viewerGuestId={viewerGuestId}
             />
           ))}
         </ol>

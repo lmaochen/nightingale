@@ -10,6 +10,7 @@ mod lrc;
 mod lyrics;
 pub mod media_server;
 pub mod nge_format;
+mod party;
 mod playback;
 mod playback_queue;
 mod playback_session;
@@ -55,6 +56,9 @@ pub use lyrics::{
     search_lrclib_for_hash,
 };
 pub use media_server::{MediaEndpoint, local_media_roots};
+pub use party::{
+    PartyError, PartyGuest, PartyRules, PartySession, PartySnapshot, PartyStage, PartyTicket,
+};
 pub use playback::{
     AudioPaths, CacheWarmupStatus, PixabayVideoDownloaded, PlaybackWarmupStatus, ShiftDone,
     ShiftResult, StemsReady, download_pixabay_videos, ensure_mp3_stems,

@@ -188,12 +188,9 @@
     },
     {
       "files": [
-        "src/pages/karaoke/**",
         "src/features/menu/components/request-song.tsx",
         "src/features/menu/components/reanalyze-all.tsx",
         "src/features/playback/hooks/use-audio-player.ts",
-        "src/features/playback/hooks/use-jukebox-session.ts",
-        "src/features/playback/hooks/use-karaoke-host-autoplay.ts",
         "src/features/playback/hooks/use-playback-result.ts",
         "src/features/playback/hooks/use-playback-transcript.ts",
         "src/features/playback/components/playback-hud.tsx",

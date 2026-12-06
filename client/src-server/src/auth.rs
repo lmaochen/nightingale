@@ -5,8 +5,9 @@
 //! - **Admin**: signs in at `/login` with the password and gets the full app.
 //! - **Guest**: opens the invite link from the host screen's QR code
 //!   (`/join?k=<guest key>`) and may only use the karaoke lobby: the `/join`
-//!   page, the jukebox WebSocket, media, and a short list of read-only or
-//!   lobby commands. Guests can never claim the host seat.
+//!   page, the event WebSocket, media, and a short list of read-only or
+//!   party commands. Party commands additionally need the join ticket a guest
+//!   gets for entering the PIN.
 //!
 //! Both session cookies are HMACs of a key derived from the password, so
 //! changing the password signs everyone out and invalidates old QR links.
@@ -49,10 +50,21 @@ const GUEST_COMMANDS: &[&str] = &[
     "song_request_lookup_guest",
     "song_request_enqueue_guest",
     "song_request_queue",
+    "load_playback_status",
+    "load_playback_progress",
+    "load_playback_options",
+    "load_party",
+    "party_join",
+    "party_resume",
+    "party_leave",
+    "party_queue_add",
+    "party_queue_remove",
+    "party_queue_move",
+    "party_playback_command",
+    "party_playback_control",
 ];
 
-/// Who the current request belongs to. Inserted as a request extension so the
-/// WebSocket handler can refuse host claims from guests.
+/// Who the current request belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
     Admin,
@@ -271,6 +283,8 @@ pub(crate) async fn logout(headers: HeaderMap) -> Response {
 pub(crate) struct KaraokeInvite {
     url: Option<String>,
     qr_svg: Option<String>,
+    /// Join code for guests who type the address instead of scanning.
+    pin: String,
 }
 
 /// Guest invite link and QR for the host screen. Admin-only via [`gate`].
@@ -278,13 +292,14 @@ pub(crate) async fn karaoke_invite(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Json<KaraokeInvite> {
+    let pin = app_core::AppConfig::load().karaoke_pin();
     let Some(base) = state.public_base(&headers) else {
         return Json(KaraokeInvite {
             url: None,
             qr_svg: None,
+            pin,
         });
     };
-    let pin = state.jukebox.snapshot().await.session_pin;
     let mut url = format!(
         "{}/join?pin={}",
         base.trim_end_matches('/'),
@@ -298,6 +313,7 @@ pub(crate) async fn karaoke_invite(
     Json(KaraokeInvite {
         url: Some(url),
         qr_svg,
+        pin,
     })
 }
 

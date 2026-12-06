@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Song, SongsStore};
+use crate::{PartyError, PartyGuest, Song, SongsStore};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +13,8 @@ pub struct PlaybackQueueEntry {
     pub song: Song,
     pub tempo: f64,
     pub key_offset: i32,
+    /// The party guest who asked for this song; `None` when the host queued it.
+    pub requested_by: Option<PartyGuest>,
 }
 
 #[derive(Debug, Default)]
@@ -36,24 +38,18 @@ impl PlaybackQueue {
         key_offset: i32,
         add_to_front: bool,
     ) -> Result<Vec<PlaybackQueueEntry>, String> {
-        let song = SongsStore::load_by_hashes(&[file_hash.to_string()])
-            .into_iter()
-            .next()
-            .ok_or_else(|| "song not found".to_string())?;
-        if !song.is_analyzed {
-            return Err("song must be analyzed before it can be queued".to_string());
-        }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed).to_string();
+        let song = load_queueable_song(file_hash)?;
         let mut entries = self
             .entries
             .lock()
             .map_err(|_| "playback queue lock poisoned".to_string())?;
 
         let entry = PlaybackQueueEntry {
-            id,
+            id: self.next_entry_id(),
             song,
             tempo,
             key_offset,
+            requested_by: None,
         };
         if add_to_front {
             entries.push_front(entry);
@@ -62,6 +58,67 @@ impl PlaybackQueue {
         }
 
         Ok(entries.iter().cloned().collect())
+    }
+
+    /// Appends a guest's request at the song's own tempo and key. A song that
+    /// is already waiting is refused so one tap cannot fill the queue.
+    pub fn add_requested(
+        &self,
+        file_hash: &str,
+        guest: PartyGuest,
+    ) -> Result<Vec<PlaybackQueueEntry>, String> {
+        let song = load_queueable_song(file_hash)?;
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| "playback queue lock poisoned".to_string())?;
+
+        if entries
+            .iter()
+            .any(|entry| entry.song.file_hash == song.file_hash)
+        {
+            return Err(PartyError::AlreadyQueued.code().to_string());
+        }
+
+        entries.push_back(PlaybackQueueEntry {
+            id: self.next_entry_id(),
+            tempo: song.tempo,
+            key_offset: song.key_offset,
+            song,
+            requested_by: Some(guest),
+        });
+
+        Ok(entries.iter().cloned().collect())
+    }
+
+    /// Removes an entry only if this guest requested it. A missing entry is
+    /// not an error: someone else already removed it or it started playing.
+    pub fn remove_requested(
+        &self,
+        id: &str,
+        guest_id: &str,
+    ) -> Result<Vec<PlaybackQueueEntry>, String> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| "playback queue lock poisoned".to_string())?;
+
+        if let Some(entry) = entries.iter().find(|entry| entry.id == id) {
+            let owned = entry
+                .requested_by
+                .as_ref()
+                .is_some_and(|guest| guest.id == guest_id);
+            if !owned {
+                return Err(PartyError::NotRequester.code().to_string());
+            }
+        }
+        entries.retain(|entry| entry.id != id);
+
+        Ok(entries.iter().cloned().collect())
+    }
+
+    fn next_entry_id(&self) -> String {
+        self.next_id.fetch_add(1, Ordering::Relaxed).to_string()
     }
 
     pub fn move_entry(
@@ -112,4 +169,16 @@ impl PlaybackQueue {
 
         Ok(Vec::new())
     }
+}
+
+fn load_queueable_song(file_hash: &str) -> Result<Song, String> {
+    let song = SongsStore::load_by_hashes(&[file_hash.to_string()])
+        .into_iter()
+        .next()
+        .ok_or_else(|| "song not found".to_string())?;
+    if !song.is_analyzed {
+        return Err("song must be analyzed before it can be queued".to_string());
+    }
+
+    Ok(song)
 }

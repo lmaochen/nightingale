@@ -115,13 +115,19 @@ function MicControl({
 type RemotePlaybackSettingsProps = {
   options: PlaybackOptions;
   onControl: (control: PlaybackControl) => void;
+  /** Party guests share the room's sound and picture, not the microphones. */
+  microphones?: boolean;
 };
 
 /**
  * Playback settings for the phone. Everything here is a request to the host's
  * playback surface, which owns the audio engine and persists the change.
  */
-export function RemotePlaybackSettings({ options, onControl }: RemotePlaybackSettingsProps) {
+export function RemotePlaybackSettings({
+  options,
+  onControl,
+  microphones = true,
+}: RemotePlaybackSettingsProps) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -133,18 +139,22 @@ export function RemotePlaybackSettings({ options, onControl }: RemotePlaybackSet
       <CollapsibleContent className="grid max-h-[45dvh] grid-cols-1 gap-4 overflow-x-hidden overflow-y-auto overscroll-contain pb-3">
         {options.guideAvailable ? <GuideControl options={options} onControl={onControl} /> : null}
 
-        {options.multiplayer ? null : <MicControl options={options} onControl={onControl} />}
+        {microphones && !options.multiplayer ? (
+          <MicControl options={options} onControl={onControl} />
+        ) : null}
 
-        <ControlRow label={t('remote.queue.monitoring')}>
-          <Button
-            variant="outline"
-            className={TOGGLE_CLASS}
-            aria-pressed={options.micMonitorEnabled}
-            onClick={() => onControl({ type: 'toggle-monitoring' })}
-          >
-            {t(options.micMonitorEnabled ? 'playback.hud.monitorOff' : 'playback.hud.monitorOn')}
-          </Button>
-        </ControlRow>
+        {microphones ? (
+          <ControlRow label={t('remote.queue.monitoring')}>
+            <Button
+              variant="outline"
+              className={TOGGLE_CLASS}
+              aria-pressed={options.micMonitorEnabled}
+              onClick={() => onControl({ type: 'toggle-monitoring' })}
+            >
+              {t(options.micMonitorEnabled ? 'playback.hud.monitorOff' : 'playback.hud.monitorOn')}
+            </Button>
+          </ControlRow>
+        ) : null}
 
         <ControlRow label={t('playback.playbackHud.theme')}>
           <Select

@@ -20,15 +20,16 @@ below.
 - Songs now carry a genre, read from file tags or the source library (Jellyfin/Navidrome/Plex) when available. The library sidebar gets a new Genres section, and genre is a filter alongside artist and album.
 - Request songs without a separate Downtify server. The host and karaoke guests can search, or paste a Spotify song, album, playlist, or artist link, and Nightingale downloads the songs into a Requests folder in your library, sorted into artist and album folders. When an official music video exists it can come along and play as the background, which you can switch off per song or turn off in Settings. A setting decides how much of a playlist a guest can add at once, and songs that were already downloaded are never fetched twice. If YouTube blocks downloads on a server, place a YouTube cookies file named `youtube-cookies.txt` in the Nightingale data folder, or connect a slskd (Soulseek) instance to fetch the song as MP3 320 or FLAC instead.
 - Servers without a GPU can analyze songs on a rented cloud GPU: deploy the bundled Modal service (`docker/modal_analyzer.py`) and set `NIGHTINGALE_REMOTE_ANALYZER_URL` and `NIGHTINGALE_REMOTE_ANALYZER_TOKEN`. Songs are uploaded for analysis and ready in a couple of minutes, and Nightingale falls back to analyzing locally if the service is unreachable.
+- Party karaoke on a self-hosted server: open the party screen on the TV, let guests scan the QR code, and they pick songs from their phones under their own name. The screen announces who is up next with a short countdown, starts each song by itself, and returns between songs. Phones show what is playing, how far along it is, and how many songs are left before your turn, and stay in the party when they lock or lose signal. Guests can always remove their own songs; pausing, skipping, reordering and sound or background changes follow the guest-control setting.
 
 ### Improvements
 
 - A small blue hint now appears on the profile picture and next to “Re-run Setup” for existing installs that should re-run setup to pick up the new analysis optimizations. It disappears for good once setup is run again.
 - Playback now requests a screen wake lock while a song is actively playing, so mobile and desktop browsers stop dimming or locking the screen mid-song. The lock releases on pause, on song end, and when the tab is backgrounded, and is re-requested automatically once the tab is visible again while still playing. No effect where the browser doesn't support the Wake Lock API. Check [caniuse](https://caniuse.com/wake-lock) for capabilities.
+- Separating vocals with the karaoke model is more than twice as fast on NVIDIA GPUs, with no audible change to the stems.
 
 ### Fixes
 
-- Pause, guide vocals and theme changes on the host screen now stick during a karaoke session instead of snapping straight back.
 - Song analysis is faster in Docker containers with a CPU limit: the analyzer now matches its worker threads to the limit instead of fighting it.
 - An empty library folder now says no songs were found once the scan finishes, instead of showing “Connecting…” forever.
 - Lyric lines now scale with viewport width and balance wrapped lines, so medium-length sentences no longer strand their last word on a new line.

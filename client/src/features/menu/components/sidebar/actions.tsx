@@ -6,8 +6,10 @@ import {
   DownloadIcon,
   HeartIcon,
   InfoIcon,
+  PartyPopperIcon,
   SearchIcon,
   RefreshCcwDotIcon,
+  SmartphoneIcon,
   TrophyIcon,
   UserIcon,
 } from 'lucide-react';
@@ -282,8 +284,8 @@ export const Actions = ({ registerCallback, focusedSidebarIndex }: ActionsProps)
                   void navigate('/host');
                 }}
               >
-                <SearchIcon />
-                Karaoke Host
+                <PartyPopperIcon />
+                {t('party.menu.host')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
@@ -294,8 +296,8 @@ export const Actions = ({ registerCallback, focusedSidebarIndex }: ActionsProps)
                   void navigate('/join');
                 }}
               >
-                <SearchIcon />
-                Karaoke Join
+                <SmartphoneIcon />
+                {t('party.menu.join')}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setMode('update')}>
                 <DownloadIcon />

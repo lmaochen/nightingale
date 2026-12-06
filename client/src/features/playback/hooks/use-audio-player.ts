@@ -68,7 +68,7 @@ function cacheDecodedAudio(fileHash: string, decoded: DecodedAudioPair): void {
   }
 }
 
-export function setPlaybackAudioCacheLimit(limit: number): void {
+function setPlaybackAudioCacheLimit(limit: number): void {
   const normalized = Number.isFinite(limit)
     ? Math.max(0, Math.floor(limit))
     : DEFAULT_DECODE_CACHE_LIMIT;
@@ -79,20 +79,6 @@ export function setPlaybackAudioCacheLimit(limit: number): void {
       break;
     }
     decodedAudioCache.delete(oldest);
-  }
-}
-
-export function clearPlaybackAudioCache(options?: { preserveHashes?: string[] }): void {
-  const preserve = new Set((options?.preserveHashes ?? []).filter(Boolean));
-  for (const hash of decodedAudioCache.keys()) {
-    if (!preserve.has(hash)) {
-      decodedAudioCache.delete(hash);
-    }
-  }
-  for (const hash of decodeErrorByHash.keys()) {
-    if (!preserve.has(hash)) {
-      decodeErrorByHash.delete(hash);
-    }
   }
 }
 

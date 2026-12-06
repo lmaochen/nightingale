@@ -7,10 +7,11 @@ use std::{
 
 use app_core::{
     AnalysisQueue, AppConfig, CacheStats, LibraryMenuItems, LibrarySource, LoadSongsParams,
-    PixabayVideoDownloaded, PlaybackQueue, PlaybackSession, PlaybackSessionStore, ProfileStore,
-    RequestTrack, Requester, SongRequestError, SongRequestQueue, SongTarget, SongsStore,
-    ensure_mp3_stems_ready_payload, load_lyrics_file, load_sidecar_lrc, save_lyrics_and_realign,
-    search_lrclib_for_hash, shift_key_done_payload, shift_tempo_done_payload,
+    PartyError, PartyGuest, PartyRules, PartySession, PartyStage, PixabayVideoDownloaded,
+    PlaybackQueue, PlaybackSession, PlaybackSessionStore, ProfileStore, RequestTrack, Requester,
+    SongRequestError, SongRequestQueue, SongTarget, SongsStore, ensure_mp3_stems_ready_payload,
+    load_lyrics_file, load_sidecar_lrc, save_lyrics_and_realign, search_lrclib_for_hash,
+    shift_key_done_payload, shift_tempo_done_payload,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +36,7 @@ pub trait CommandRuntime: Send + Sync + 'static {
 pub struct CommandState {
     runtime: Arc<dyn CommandRuntime>,
     playback_queue: Arc<PlaybackQueue>,
+    party: Arc<PartySession>,
     playback_sessions: Arc<PlaybackSessionStore>,
     playback_status: Arc<Mutex<PlaybackStatus>>,
     playback_progress: Arc<Mutex<PlaybackProgress>>,
@@ -48,6 +50,7 @@ impl CommandState {
         Self {
             runtime,
             playback_queue: Arc::new(PlaybackQueue::default()),
+            party: Arc::new(PartySession::default()),
             playback_sessions: Arc::new(PlaybackSessionStore::default()),
             playback_status: Arc::new(Mutex::new(PlaybackStatus::default())),
             playback_progress: Arc::new(Mutex::new(PlaybackProgress::default())),
@@ -293,6 +296,13 @@ impl CommandError {
         }
     }
 
+    fn forbidden(message: impl Into<String>) -> Self {
+        Self {
+            status: 403,
+            message: message.into(),
+        }
+    }
+
     fn internal(message: impl Into<String>) -> Self {
         Self {
             status: 500,
@@ -341,7 +351,7 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
     match name {
         // ── Config ───────────────────────────────────────────────────────
         "load_config" => Ok(serde_json::to_value(AppConfig::load()).map_err(serde_err)?),
-        "save_config" => save_config_cmd(events, payload),
+        "save_config" => save_config_cmd(&state, events, payload),
         "analyzer_setup_refresh_needed" => Ok(Value::Bool(
             AppConfig::load().analyzer_setup_refresh_needed(),
         )),
@@ -538,6 +548,166 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
                 serde_json::to_value(state.set_remote_microphones(microphones))
                     .map_err(serde_err)?,
             )
+        }
+
+        // ── Party ────────────────────────────────────────────────────────
+        "load_party" => {
+            Ok(serde_json::to_value(state.party.snapshot(&party_rules())).map_err(serde_err)?)
+        }
+        "set_party_stage" => {
+            #[derive(Deserialize)]
+            struct Args {
+                stage: Option<PartyStage>,
+            }
+            let Args { stage } = deserialize(payload)?;
+            if state.party.set_stage(stage) {
+                emit_party(&state, &events);
+            }
+            Ok(Value::Null)
+        }
+        "party_join" => {
+            #[derive(Deserialize)]
+            struct Args {
+                pin: String,
+                name: String,
+            }
+            let args: Args = deserialize(payload)?;
+            let ticket = state
+                .party
+                .join(&party_rules(), &args.pin, &args.name)
+                .map_err(party_err)?;
+            emit_party(&state, &events);
+            Ok(serde_json::to_value(ticket).map_err(serde_err)?)
+        }
+        "party_resume" => {
+            #[derive(Deserialize)]
+            struct Args {
+                token: String,
+                #[serde(default)]
+                name: Option<String>,
+            }
+            let args: Args = deserialize(payload)?;
+            let (guest, renamed) = state
+                .party
+                .resume(&party_rules(), &args.token, args.name.as_deref())
+                .map_err(party_err)?;
+            if renamed {
+                emit_party(&state, &events);
+            }
+            Ok(serde_json::to_value(guest).map_err(serde_err)?)
+        }
+        "party_leave" => {
+            let args: PartyTokenArgs = deserialize(payload)?;
+            if state.party.leave(&args.token) {
+                emit_party(&state, &events);
+            }
+            Ok(Value::Null)
+        }
+        "party_queue_add" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args {
+                token: String,
+                file_hash: String,
+            }
+            let args: Args = deserialize(payload)?;
+            let (guest, _) = party_guest(&state, &args.token)?;
+            let entries = state
+                .playback_queue
+                .add_requested(&args.file_hash, guest)
+                .map_err(ApiError::bad_request)?;
+            events.emit("playback-queue-changed", &entries);
+            Ok(serde_json::to_value(entries).map_err(serde_err)?)
+        }
+        "party_queue_remove" => {
+            #[derive(Deserialize)]
+            struct Args {
+                token: String,
+                id: String,
+            }
+            let args: Args = deserialize(payload)?;
+            let (guest, rules) = party_guest(&state, &args.token)?;
+            let entries = if rules.allow_guest_controls {
+                state
+                    .playback_queue
+                    .remove(&args.id)
+                    .map_err(ApiError::internal)?
+            } else {
+                state
+                    .playback_queue
+                    .remove_requested(&args.id, &guest.id)
+                    .map_err(ApiError::bad_request)?
+            };
+            events.emit("playback-queue-changed", &entries);
+            Ok(serde_json::to_value(entries).map_err(serde_err)?)
+        }
+        "party_queue_move" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args {
+                token: String,
+                id: String,
+                target_index: usize,
+            }
+            let args: Args = deserialize(payload)?;
+            party_controller(&state, &args.token)?;
+            let entries = state
+                .playback_queue
+                .move_entry(&args.id, args.target_index)
+                .map_err(ApiError::bad_request)?;
+            events.emit("playback-queue-changed", &entries);
+            Ok(serde_json::to_value(entries).map_err(serde_err)?)
+        }
+        "party_playback_command" => {
+            #[derive(Deserialize)]
+            struct Args {
+                token: String,
+                command: PartyCommand,
+            }
+            let args: Args = deserialize(payload)?;
+            party_controller(&state, &args.token)?;
+            if !state.playback_status().active {
+                return Err(ApiError::bad_request("nothing is playing"));
+            }
+            let command = match args.command {
+                PartyCommand::Pause => PlaybackCommand::Pause,
+                PartyCommand::Resume => PlaybackCommand::Resume,
+                // With nothing waiting, skipping ends the song instead.
+                PartyCommand::Skip => {
+                    let waiting = state.playback_queue.entries().map_err(ApiError::internal)?;
+                    if waiting.is_empty() {
+                        PlaybackCommand::Exit
+                    } else {
+                        PlaybackCommand::Next
+                    }
+                }
+            };
+            events.emit(
+                "playback-command-requested",
+                &PlaybackCommandRequest { command },
+            );
+            Ok(Value::Null)
+        }
+        "party_playback_control" => {
+            #[derive(Deserialize)]
+            struct Args {
+                token: String,
+                control: PlaybackControl,
+            }
+            let args: Args = deserialize(payload)?;
+            party_controller(&state, &args.token)?;
+            let control = Some(args.control)
+                .filter(guest_may_request)
+                .and_then(|control| {
+                    sanitize_control(
+                        control,
+                        &state.playback_options(),
+                        &state.playback_progress(),
+                    )
+                })
+                .ok_or_else(|| ApiError::bad_request("playback control is not available"))?;
+            events.emit("playback-control-requested", &control);
+            Ok(Value::Null)
         }
 
         // ── Playback session ─────────────────────────────────────────────
@@ -923,6 +1093,71 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
     }
 }
 
+#[derive(Deserialize)]
+struct PartyTokenArgs {
+    token: String,
+}
+
+/// Transport actions a party guest may request. Leaving the playback surface
+/// stays with the host.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum PartyCommand {
+    Pause,
+    Resume,
+    Skip,
+}
+
+/// Guests share the room's sound and picture, not the singer's microphone or
+/// position in the song.
+fn guest_may_request(control: &PlaybackControl) -> bool {
+    matches!(
+        control,
+        PlaybackControl::SkipIntro
+            | PlaybackControl::SkipOutro
+            | PlaybackControl::SetGuideVolume { .. }
+            | PlaybackControl::SelectTheme { .. }
+            | PlaybackControl::SelectFlavor { .. }
+    )
+}
+
+fn party_rules() -> PartyRules {
+    PartyRules::from_config(&AppConfig::load())
+}
+
+fn party_err(error: PartyError) -> ApiError {
+    match error {
+        PartyError::Disabled
+        | PartyError::NotJoined
+        | PartyError::ControlsDisabled
+        | PartyError::NotRequester => ApiError::forbidden(error.code()),
+        PartyError::InvalidPin | PartyError::NameRequired | PartyError::AlreadyQueued => {
+            ApiError::bad_request(error.code())
+        }
+    }
+}
+
+fn party_guest(state: &CommandState, token: &str) -> Result<(PartyGuest, PartyRules), ApiError> {
+    let rules = party_rules();
+    let guest = state.party.guest(&rules, token).map_err(party_err)?;
+
+    Ok((guest, rules))
+}
+
+/// A guest who may also steer the queue order and playback.
+fn party_controller(state: &CommandState, token: &str) -> Result<PartyGuest, ApiError> {
+    let (guest, rules) = party_guest(state, token)?;
+    if !rules.allow_guest_controls {
+        return Err(party_err(PartyError::ControlsDisabled));
+    }
+
+    Ok(guest)
+}
+
+fn emit_party(state: &CommandState, events: &EventEmitter) {
+    events.emit("party-changed", &state.party.snapshot(&party_rules()));
+}
+
 fn serde_err(e: serde_json::Error) -> ApiError {
     ApiError::internal(format!("serialise: {e}"))
 }
@@ -1004,7 +1239,7 @@ fn song_request_enqueue_cmd(
     serde_json::to_value(outcome).map_err(serde_err)
 }
 
-fn save_config_cmd(events: EventEmitter, payload: Value) -> CmdResult {
+fn save_config_cmd(state: &CommandState, events: EventEmitter, payload: Value) -> CmdResult {
     let SaveConfigArgs { mut config } = deserialize(payload)?;
     let current = AppConfig::load();
     let was_auto_analyze = current.auto_analyze();
@@ -1012,6 +1247,7 @@ fn save_config_cmd(events: EventEmitter, payload: Value) -> CmdResult {
     config.playback_window = current.playback_window;
     config.save();
     events.0.set_monitor_gain(config.mic_monitor_gain());
+    emit_party(state, &events);
     if config.auto_analyze() && !was_auto_analyze {
         let _ = app_core::enqueue(SongTarget::Filter {
             filters: app_core::LibraryMenuFilters::default(),

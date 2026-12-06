@@ -6,6 +6,7 @@ export const PLAYBACK_QUEUE = ['playback-queue'];
 export const PLAYBACK_STATUS = ['playback-status'];
 export const PLAYBACK_PROGRESS = ['playback-progress'];
 export const PLAYBACK_OPTIONS = ['playback-options'];
+export const PARTY = ['party'];
 export const SONGS = ['songs'];
 export const SONGS_META = ['songs-meta'];
 export const ANALYSIS_QUEUE = ['analysis-queue'];

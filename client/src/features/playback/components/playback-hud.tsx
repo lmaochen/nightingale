@@ -6,10 +6,9 @@ import {
   SlidersHorizontalIcon,
   VideoIcon,
 } from 'lucide-react';
-import { forwardRef, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, memo, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { MicDevice } from '@/features/microphone/queries/use-mic-devices';
-import type { JukeboxQueueItem } from '@/features/playback/hooks/use-jukebox-session';
 import { usePlaybackConfigPersist } from '@/features/playback/hooks/use-playback-config-persist';
 import { FLAVORS, videoFlavorLabel, type VideoFlavor } from '@/features/playback/lib/video-flavor';
 import {
@@ -542,63 +541,12 @@ function MultiplayerScores({ players }: { players: PlaybackPlayerMicState[] }) {
   );
 }
 
-const KARAOKE_JOIN_INTENT_KEY = 'nightingale.karaoke.join-intent';
-
-function isHostBoothIntentActive(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  try {
-    const raw = window.localStorage.getItem(KARAOKE_JOIN_INTENT_KEY);
-    if (!raw) {
-      return false;
-    }
-    const parsed = JSON.parse(raw) as { asHost?: unknown };
-    return parsed.asHost === true;
-  } catch {
-    return false;
-  }
-}
-
-function VenueTicker({
-  nowPlaying,
-  upcomingQueue,
-}: {
-  nowPlaying: { title: string; artist: string };
-  upcomingQueue: JukeboxQueueItem[];
-}) {
-  return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 px-4">
-      <div className="mx-auto max-w-5xl rounded-md border border-white/20 bg-black/55 px-3 py-2 backdrop-blur-sm">
-        <p className="text-[0.65rem] uppercase tracking-[0.18em] text-white/60">Now Playing</p>
-        <p className="truncate text-sm text-white">
-          {nowPlaying.title} - {nowPlaying.artist}
-        </p>
-        {upcomingQueue.length > 0 && (
-          <div className="mt-1 border-t border-white/15 pt-1">
-            <p className="text-[0.65rem] uppercase tracking-[0.16em] text-white/55">Up Next</p>
-            <p className="truncate text-xs text-white/75">
-              {upcomingQueue
-                .map(
-                  (item, index) =>
-                    `${index + 1}. ${item.title} (${item.requested_by_display_name})`,
-                )
-                .join('   •   ')}
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 type PlaybackHudProps = {
   title: string;
   artist: string;
   config: AppConfig | null;
   position?: PlaybackHudPosition;
   windowControls?: boolean;
-  karaokeQueue?: JukeboxQueueItem[];
 };
 
 function PlaybackHudImpl({
@@ -607,20 +555,10 @@ function PlaybackHudImpl({
   config,
   position = 'top',
   windowControls = false,
-  karaokeQueue = [],
 }: PlaybackHudProps) {
   useTranslation();
   const { duration, guideAvailable, paused } = usePlaybackTransportState();
-  const { subscribe, getCurrentTime, handlePause, handleContinue, handleExit } =
-    usePlaybackTransportActions();
-  const upcomingQueue = karaokeQueue.slice(0, 4);
-  const showExitHostButton = isHostBoothIntentActive();
-  const handleExitHost = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(KARAOKE_JOIN_INTENT_KEY);
-    }
-    handleExit();
-  }, [handleExit]);
+  const { subscribe, getCurrentTime, handlePause, handleContinue } = usePlaybackTransportActions();
   const { theme, themes, videoFlavor } = usePlaybackThemeState();
   const { firstSegmentStart, lastSegmentEnd, introSkipLeadSec, segments, transcriptSource } =
     usePlaybackTranscriptState();
@@ -726,15 +664,6 @@ function PlaybackHudImpl({
         </div>
 
         <div className={`flex min-w-0 items-end ${rightHudFlowClass} ${rightHudOffset}`}>
-          {showExitHostButton && (
-            <button
-              type="button"
-              onClick={handleExitHost}
-              className="pointer-events-auto mb-1 inline-flex min-h-[2rem] items-center justify-center rounded-sm border border-white/30 bg-black/40 px-2 py-1 text-xs text-white/90 transition-colors hover:bg-black/55 active:bg-black/70"
-            >
-              Exit Host
-            </button>
-          )}
           <div className={`flex ${rightHudFlowClass}`}>
             {multiplayer ? (
               <MultiplayerScores players={players} />
@@ -765,10 +694,6 @@ function PlaybackHudImpl({
           </div>
         </div>
       </div>
-
-      {position !== 'bottom' && (
-        <VenueTicker nowPlaying={{ title, artist }} upcomingQueue={upcomingQueue} />
-      )}
 
       {showPixabayCredit && (
         <p

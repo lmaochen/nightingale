@@ -278,4 +278,13 @@ export const playbackLocationStateSchema = z.object({
   queuePlayback: z.boolean().optional(),
   playbackId: z.string().optional(),
   players: playbackPlayersSchema.optional(),
+  booth: z.boolean().optional(),
+  singer: z.string().optional(),
 });
+
+export const partyGuestSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+
+export type PartyGuest = z.infer<typeof partyGuestSchema>;

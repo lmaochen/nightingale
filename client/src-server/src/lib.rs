@@ -3,7 +3,6 @@ mod backgrounds;
 mod bootstrap;
 mod commands;
 mod events;
-mod jukebox;
 mod media;
 mod remote;
 mod state;

@@ -37,6 +37,12 @@ pub struct PlaybackSession {
     pub playback_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub players: Vec<PlaybackPlayer>,
+    /// Started by the party booth, which takes the screen back when the song ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub booth: bool,
+    /// Party guest who requested the song, shown as the singer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub singer: Option<String>,
 }
 
 impl PlaybackSession {

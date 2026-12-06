@@ -5,6 +5,7 @@ import { isTauri } from './runtime';
 const karaokeInviteSchema = z.object({
   url: z.string().nullable(),
   qrSvg: z.string().nullable(),
+  pin: z.string(),
 });
 
 export type KaraokeInvite = z.infer<typeof karaokeInviteSchema>;

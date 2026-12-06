@@ -74,6 +74,7 @@ type PlaybackTransportProviderProps = {
   stickyPredecode: boolean;
   fastStartInstrumentalFirst: boolean;
   initialMasterVolume: number;
+  exitTo: string;
   children: ReactNode;
 };
 
@@ -84,6 +85,7 @@ export function PlaybackTransportProvider({
   stickyPredecode,
   fastStartInstrumentalFirst,
   initialMasterVolume,
+  exitTo,
   children,
 }: PlaybackTransportProviderProps) {
   const navigate = useNavigate();
@@ -199,8 +201,8 @@ export function PlaybackTransportProvider({
       void closePlaybackWindow();
       return;
     }
-    void navigate('/', { replace: true });
-  }, [audio, navigate]);
+    void navigate(exitTo, { replace: true });
+  }, [audio, exitTo, navigate]);
 
   const stateValue = useMemo<PlaybackTransportState>(
     () => ({

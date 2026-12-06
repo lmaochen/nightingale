@@ -6,12 +6,16 @@
  * presentational tree that consumes the playback contexts via hooks.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 
 import type { PlaybackOptions, PlaybackProgress } from '@/bridge/playback-remote';
 import type { PlaybackPlayer } from '@/bridge/playback-session';
 import type { PlaybackCommand, PlaybackStatus } from '@/bridge/playback-status';
 import { isTauri } from '@/bridge/runtime';
+import { PartyTicker } from '@/features/party/components/party-ticker';
+import { useNextSongPrewarm } from '@/features/party/hooks/use-next-song-prewarm';
+import { usePartyStage } from '@/features/party/hooks/use-party-stage';
+import { usePlaybackQueueQuery } from '@/features/playback-queue/use-playback-queue';
 import { Background } from '@/features/playback/components/background';
 import { ResultDialog } from '@/features/playback/components/dialogs/result';
 import { LyricsDisplay } from '@/features/playback/components/lyrics-display';
@@ -25,7 +29,6 @@ import {
   themeName,
 } from '@/features/playback/components/theme';
 import { usePlaybackInput, usePlaybackResult } from '@/features/playback/hooks';
-import { useJukeboxSession } from '@/features/playback/hooks/use-jukebox-session';
 import { usePlaybackConfigPersist } from '@/features/playback/hooks/use-playback-config-persist';
 import { usePlaybackRemote } from '@/features/playback/hooks/use-playback-remote';
 import {
@@ -51,30 +54,16 @@ import { t } from '@/i18n';
 import type { AppConfig } from '@/types/AppConfig';
 import type { Song } from '@/types/Song';
 
-const KARAOKE_JOIN_INTENT_KEY = 'nightingale.karaoke.join-intent';
-
-function isHostBoothIntentActive(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  try {
-    const raw = window.localStorage.getItem(KARAOKE_JOIN_INTENT_KEY);
-    if (!raw) {
-      return false;
-    }
-    const parsed = JSON.parse(raw) as { asHost?: unknown };
-    return parsed.asHost === true;
-  } catch {
-    return false;
-  }
-}
-
 export type PlaybackInnerProps = {
   song: Song;
   config: AppConfig | null;
   queuePlayback: boolean;
   sessionPlayback: boolean;
   players?: readonly PlaybackPlayer[];
+  /** Started by the party booth, which takes the screen back afterwards. */
+  booth?: boolean;
+  /** Party guest who requested the song. */
+  singer?: string;
 };
 
 type PlaybackLayoutProps = PlaybackInnerProps;
@@ -95,11 +84,12 @@ function PlaybackLayout({
   queuePlayback,
   sessionPlayback,
   players,
+  booth = false,
+  singer,
 }: PlaybackLayoutProps) {
   const {
     isReady,
     isBooting,
-    isFinished,
     paused,
     isPlaying,
     duration,
@@ -121,20 +111,13 @@ function PlaybackLayout({
   const transcript = usePlaybackTranscriptState();
   const { segments } = transcript;
   const transcriptActions = usePlaybackTranscriptActions();
-  const { handleSkipIntro, handleSkipOutro } = transcriptActions;
   const { started } = usePlaybackStartupState();
   const { theme, themes, videoFlavor } = usePlaybackThemeState();
   const themeActions = usePlaybackThemeActions();
   const mic = usePlaybackMicState();
   const micActions = usePlaybackMicActions();
   const persistConfig = usePlaybackConfigPersist(config);
-  const { snapshot, actions: jukeboxActions } = useJukeboxSession({
-    autoJoinPersistedIntent: false,
-  });
-  const skipIntroSignalRef = useRef(0);
-  const skipOutroSignalRef = useRef(0);
-  const clearedFinishedSongRef = useRef(false);
-  const appliedSnapshotRef = useRef<{ paused?: boolean; guideVolume?: number; theme?: number }>({});
+  const { data: queueEntries = [] } = usePlaybackQueueQuery();
   const {
     lyricsVerticalPosition,
     lyricsHorizontalPosition,
@@ -154,9 +137,10 @@ function PlaybackLayout({
       : decodeFormat === 'mp3'
         ? 'MP3 (client_mp3)'
         : configuredDecodeLabel;
-  const showExitHostButton = isHostBoothIntentActive();
+  const result = usePlaybackResult(song, queuePlayback, players ?? [], booth);
 
-  const result = usePlaybackResult(song, queuePlayback, players ?? []);
+  usePartyStage({ fileHash: song.file_hash, title: song.title, artist: song.artist, singer });
+  useNextSongPrewarm(booth ? queueEntries.at(0)?.song.file_hash : undefined);
   usePlaybackInput(config, !result.open);
 
   // One state object feeds the host modals and the phone remote, so both offer
@@ -169,14 +153,6 @@ function PlaybackLayout({
     sessionPlayback,
   };
   const actions = playbackActions(status);
-  const handleExitHost = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(KARAOKE_JOIN_INTENT_KEY);
-    }
-    jukeboxActions.leave();
-    handleExit();
-  }, [jukeboxActions, handleExit]);
-  const exitPlayback = showExitHostButton ? handleExitHost : handleExit;
   const runCommand = useCallback(
     (command: PlaybackCommand) => {
       switch (command) {
@@ -190,17 +166,17 @@ function PlaybackLayout({
           result.onNext?.();
           return;
         case 'exit':
-          exitPlayback();
+          handleExit();
       }
     },
-    [exitPlayback, handleContinue, handlePause, result],
+    [handleExit, handleContinue, handlePause, result],
   );
 
   usePlaybackRemote(status, {
     pause: handlePause,
     resume: handleContinue,
     next: () => result.onNext?.(),
-    exit: exitPlayback,
+    exit: handleExit,
   });
 
   // The phone mirrors this snapshot: position and time-derived skip flags are
@@ -286,108 +262,6 @@ function PlaybackLayout({
     }
   });
 
-  useEffect(() => {
-    if (!isFinished) {
-      clearedFinishedSongRef.current = false;
-      return;
-    }
-    if (clearedFinishedSongRef.current) {
-      return;
-    }
-    if (!isHostBoothIntentActive()) {
-      return;
-    }
-    clearedFinishedSongRef.current = true;
-    jukeboxActions.patchPlayback({
-      currentSong: null,
-      paused: false,
-      positionMs: 0,
-    });
-  }, [jukeboxActions, isFinished]);
-
-  useEffect(() => {
-    if (!isReady || !snapshot || appliedSnapshotRef.current.paused === snapshot.paused) {
-      return;
-    }
-    appliedSnapshotRef.current.paused = snapshot.paused;
-    if (snapshot.paused && !paused) {
-      handlePause();
-      return;
-    }
-    if (!snapshot.paused && paused) {
-      handleContinue();
-    }
-  }, [handleContinue, handlePause, isReady, paused, snapshot]);
-
-  useEffect(() => {
-    if (!isReady || !snapshot) {
-      return;
-    }
-    const target = snapshot.guide_volume;
-    if (typeof target !== 'number' || appliedSnapshotRef.current.guideVolume === target) {
-      return;
-    }
-    appliedSnapshotRef.current.guideVolume = target;
-    if (Math.abs(target - guideVolume) < 0.01) {
-      return;
-    }
-    setGuideVolume(Math.max(0, Math.min(1, target)));
-  }, [guideVolume, isReady, setGuideVolume, snapshot]);
-
-  useEffect(() => {
-    if (!isReady || !snapshot) {
-      return;
-    }
-    if (
-      typeof snapshot.theme !== 'number' ||
-      themes.length === 0 ||
-      appliedSnapshotRef.current.theme === snapshot.theme
-    ) {
-      return;
-    }
-    appliedSnapshotRef.current.theme = snapshot.theme;
-    const target = themes[Math.abs(Math.trunc(snapshot.theme)) % themes.length];
-    const targetKey = themeKey(target);
-    if (targetKey === themeKey(theme)) {
-      return;
-    }
-    themeActions.selectTheme(targetKey);
-  }, [isReady, snapshot, theme, themeActions, themes]);
-
-  useEffect(() => {
-    if (segments.length === 0) {
-      return;
-    }
-    if (!isReady || !snapshot) {
-      return;
-    }
-    const currentIdentity = `file_hash:${song.file_hash}`;
-    if (snapshot.skip_intro_target !== currentIdentity) {
-      return;
-    }
-    if (snapshot.skip_intro_signal > skipIntroSignalRef.current) {
-      skipIntroSignalRef.current = snapshot.skip_intro_signal;
-      handleSkipIntro();
-    }
-  }, [handleSkipIntro, isReady, segments.length, snapshot, song.file_hash]);
-
-  useEffect(() => {
-    if (segments.length === 0) {
-      return;
-    }
-    if (!isReady || !snapshot) {
-      return;
-    }
-    const currentIdentity = `file_hash:${song.file_hash}`;
-    if (snapshot.skip_outro_target !== currentIdentity) {
-      return;
-    }
-    if (snapshot.skip_outro_signal > skipOutroSignalRef.current) {
-      skipOutroSignalRef.current = snapshot.skip_outro_signal;
-      handleSkipOutro();
-    }
-  }, [handleSkipOutro, isReady, segments.length, snapshot, song.file_hash]);
-
   return (
     <div className="fixed inset-0 overflow-hidden bg-black" style={{ contain: 'strict' }}>
       <Background />
@@ -405,16 +279,10 @@ function PlaybackLayout({
               Stage: {bootStage}
             </p>
             <p className="mt-1 text-[11px] text-white/60">Audio decode: {decodeLabel}</p>
-            {showExitHostButton && (
-              <div className="mt-3">
-                <button
-                  type="button"
-                  onClick={handleExitHost}
-                  className="pointer-events-auto inline-flex min-h-[2rem] items-center justify-center rounded-sm border border-white/30 bg-black/40 px-3 py-1.5 text-xs text-white/90 transition-colors hover:bg-black/55 active:bg-black/70"
-                >
-                  Exit Host
-                </button>
-              </div>
+            {singer === undefined ? null : (
+              <p className="mt-2 text-sm text-white">
+                {t('party.stage.singer', { value1: singer })}
+              </p>
             )}
           </div>
         </div>
@@ -439,6 +307,7 @@ function PlaybackLayout({
             scale={lyricsScale}
             romanizationMode={lyricsRomanizationMode}
           />
+          {booth && hudPosition !== 'bottom' ? <PartyTicker singer={singer} /> : null}
         </>
       )}
 
@@ -466,15 +335,19 @@ export function PlaybackInner({
   queuePlayback,
   sessionPlayback,
   players,
+  booth = false,
+  singer,
 }: PlaybackInnerProps) {
   return (
-    <PlaybackProviders song={song} config={config} players={players}>
+    <PlaybackProviders song={song} config={config} players={players} exitTo={booth ? '/host' : '/'}>
       <PlaybackLayout
         song={song}
         config={config}
         queuePlayback={queuePlayback}
         sessionPlayback={sessionPlayback}
         players={players}
+        booth={booth}
+        singer={singer}
       />
     </PlaybackProviders>
   );

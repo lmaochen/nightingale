@@ -19,6 +19,8 @@ type PlaybackProvidersProps = {
   song: Song;
   config: AppConfig | null;
   players?: readonly PlaybackPlayer[];
+  /** Route a single-window playback returns to when it exits. */
+  exitTo?: string;
   children: ReactNode;
 };
 
@@ -34,9 +36,19 @@ const transportSettings = (config: AppConfig | null) => ({
   ...decodeSettings(config),
 });
 
-export function PlaybackProviders({ song, config, players, children }: PlaybackProvidersProps) {
+export function PlaybackProviders({
+  song,
+  config,
+  players,
+  exitTo = '/',
+  children,
+}: PlaybackProvidersProps) {
   return (
-    <PlaybackTransportProvider fileHash={song.file_hash} {...transportSettings(config)}>
+    <PlaybackTransportProvider
+      fileHash={song.file_hash}
+      exitTo={exitTo}
+      {...transportSettings(config)}
+    >
       <PlaybackThemeProvider song={song} config={config}>
         <PlaybackMicProvider config={config} players={players}>
           <PlaybackTranscriptProvider fileHash={song.file_hash}>

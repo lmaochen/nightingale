@@ -9,19 +9,19 @@ import { loadInterfaceLanguage } from '@/bridge/remote-control';
 import { LibraryPage } from '@/features/library/library-page';
 import { MenuLayout } from '@/features/menu/menu';
 import { MenuFocusProvider } from '@/features/menu/providers/menu-focus-context';
-import { useKaraokeHostAutoplay } from '@/features/playback/hooks/use-karaoke-host-autoplay';
+import { PartyBoothPage } from '@/features/party/booth-page';
+import { PartyGuestPage } from '@/features/party/guest-page';
 import { Playback } from '@/features/playback/playback';
 import { RemoteQueuePage } from '@/features/remote/remote-queue';
 import { SettingsPage } from '@/features/settings/settings';
 import { useSongRequestLibrarySync } from '@/features/song-requests/hooks/use-song-request-library-sync';
 import { useUpdate } from '@/features/updates/queries/use-update';
 import { syncLanguagePreference, useTranslation } from '@/i18n';
-import { KaraokeHostPage } from '@/pages/karaoke/host';
-import { KaraokeJoinPage } from '@/pages/karaoke/join';
 import { Toaster } from '@/shared/components/ui/sonner';
 import { TooltipProvider } from '@/shared/components/ui/tooltip';
 import { TauriAppShell } from '@/shared/components/window/title-bar';
 import { useConfig } from '@/shared/config/use-config';
+import { useEventResync } from '@/shared/hooks/use-event-resync';
 import { REMOTE_LANGUAGE } from '@/shared/query-keys';
 
 import { NavInputProvider } from './providers/nav-input-context';
@@ -47,8 +47,8 @@ const SongRequestLibrarySync = () => {
   return null;
 };
 
-const KaraokeHostAutoplay = () => {
-  useKaraokeHostAutoplay();
+const EventResync = () => {
+  useEventResync();
 
   return null;
 };
@@ -58,7 +58,6 @@ const InnerWrapper = () => (
     <MenuFocusProvider>
       <SongRequestLibrarySync />
       <BrowserRouter>
-        <KaraokeHostAutoplay />
         <TauriAppShell>
           <Routes>
             <Route path="/" element={<MenuLayout />}>
@@ -66,8 +65,8 @@ const InnerWrapper = () => (
               <Route path="settings" element={<SettingsPage />} />
             </Route>
             <Route path="/playback" element={<Playback />} />
-            <Route path="/host" element={<KaraokeHostPage />} />
-            <Route path="/join" element={<KaraokeJoinPage />} />
+            <Route path="/host" element={<PartyBoothPage />} />
+            <Route path="/join" element={<PartyGuestPage />} />
           </Routes>
         </TauriAppShell>
       </BrowserRouter>
@@ -136,6 +135,7 @@ export const App = () => {
   return (
     <NavInputProvider>
       <QueryClientProvider client={queryClient}>
+        <EventResync />
         {isRemoteQueue() ? <RemoteShell /> : <ThemeWrapper />}
       </QueryClientProvider>
     </NavInputProvider>

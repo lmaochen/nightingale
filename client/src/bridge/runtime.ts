@@ -72,9 +72,27 @@ type WsEnvelope = {
 
 type WsListener = (payload: unknown) => void;
 
+/** Server notice that this client fell behind the broadcast and lost events. */
+const EVENTS_LAGGED = 'events-lagged';
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000];
+
 let socket: WebSocket | null = null;
 let connecting: Promise<WebSocket> | null = null;
+let hasConnected = false;
+let reconnectAttempt = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 const wsListeners = new Map<string, Set<WsListener>>();
+const resyncListeners = new Set<() => void>();
+
+function notifyResync(): void {
+  for (const fn of resyncListeners) {
+    try {
+      fn();
+    } catch {
+      // Listeners must not break the fan-out loop.
+    }
+  }
+}
 
 const wsUrl = (): string => {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -112,6 +130,11 @@ function dispatchWsMessage(message: MessageEvent<unknown>): void {
     return;
   }
 
+  if (envelope.type === EVENTS_LAGGED) {
+    notifyResync();
+    return;
+  }
+
   const subscribers = wsListeners.get(envelope.type);
   if (!subscribers) {
     return;
@@ -141,6 +164,12 @@ const ensureSocket = (): Promise<WebSocket> => {
     next.addEventListener('open', () => {
       socket = next;
       connecting = null;
+      reconnectAttempt = 0;
+      // Anything emitted while the socket was down is gone, so mirrors reload.
+      if (hasConnected) {
+        notifyResync();
+      }
+      hasConnected = true;
       resolve(next);
     });
 
@@ -153,6 +182,7 @@ const ensureSocket = (): Promise<WebSocket> => {
       if (socket === next) {
         socket = null;
       }
+      scheduleReconnect();
     });
 
     next.addEventListener('message', dispatchWsMessage);
@@ -160,6 +190,43 @@ const ensureSocket = (): Promise<WebSocket> => {
 
   return connecting;
 };
+
+/**
+ * Phones drop the socket whenever the screen locks or the network changes.
+ * Keep it open for as long as anything listens, backing off while the server
+ * is unreachable.
+ */
+function scheduleReconnect(): void {
+  if (reconnectTimer !== undefined || wsListeners.size === 0) {
+    return;
+  }
+
+  const delay = RECONNECT_DELAYS_MS[Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = undefined;
+    reopenSocket();
+  }, delay);
+}
+
+function reopenSocket(): void {
+  if (socket !== null || wsListeners.size === 0) {
+    return;
+  }
+
+  ensureSocket().catch(() => {
+    // The close handler has already scheduled the next attempt.
+  });
+}
+
+if (!isTauri && typeof document !== 'undefined') {
+  // A backgrounded tab throttles timers; reconnect as soon as it is looked at.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      reopenSocket();
+    }
+  });
+}
 
 const webListen = async (event: string, cb: EventCallback<unknown>): Promise<UnlistenFn> => {
   // Wait for the WS to actually open before resolving. Server-side events go
@@ -185,6 +252,10 @@ const webListen = async (event: string, cb: EventCallback<unknown>): Promise<Unl
   const wrapped: WsListener = (payload) => cb({ payload });
 
   subscribers.add(wrapped);
+
+  if (socket === null) {
+    scheduleReconnect();
+  }
 
   return () => {
     const set = wsListeners.get(event);
@@ -231,6 +302,19 @@ export function listen<T>(event: string, cb: EventCallback<T>): Promise<Unlisten
 export function listen(event: string, cb: EventCallback<unknown>): Promise<UnlistenFn> {
   return isTauri ? tauriListen(event, cb) : webListen(event, cb);
 }
+
+/**
+ * Fires when the event stream lost continuity (the socket reconnected, or the
+ * server reported dropped events), so anything mirrored from events must be
+ * reloaded. Native IPC never drops events, so this stays silent on desktop.
+ */
+export const onEventsResynced = (callback: () => void): UnlistenFn => {
+  resyncListeners.add(callback);
+
+  return () => {
+    resyncListeners.delete(callback);
+  };
+};
 
 export type RuntimeChannel<T> = { onmessage: ((message: T) => void) | null };
 

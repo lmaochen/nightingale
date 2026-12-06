@@ -1,22 +1,24 @@
 import { z } from 'zod';
 
 import { invoke, listen, type UnlistenFn } from './runtime';
-import { songSchema } from './schemas';
+import { partyGuestSchema, songSchema } from './schemas';
 
 const playbackQueueEntrySchema = z.object({
   id: z.string(),
   song: songSchema,
   tempo: z.number(),
   keyOffset: z.number(),
+  requestedBy: partyGuestSchema.nullable(),
 });
 const playbackQueueSchema = z.array(playbackQueueEntrySchema);
 
 export type PlaybackQueueEntry = z.infer<typeof playbackQueueEntrySchema>;
 
-const parseQueue = (value: unknown): PlaybackQueueEntry[] => playbackQueueSchema.parse(value);
+export const parsePlaybackQueue = (value: unknown): PlaybackQueueEntry[] =>
+  playbackQueueSchema.parse(value);
 
 export const loadPlaybackQueue = async (): Promise<PlaybackQueueEntry[]> =>
-  parseQueue(await invoke('load_playback_queue'));
+  parsePlaybackQueue(await invoke('load_playback_queue'));
 
 export const addPlaybackQueueEntry = async (
   fileHash: string,
@@ -24,21 +26,25 @@ export const addPlaybackQueueEntry = async (
   keyOffset: number,
   addToFront = false,
 ): Promise<PlaybackQueueEntry[]> =>
-  parseQueue(await invoke('add_playback_queue_entry', { fileHash, tempo, keyOffset, addToFront }));
+  parsePlaybackQueue(
+    await invoke('add_playback_queue_entry', { fileHash, tempo, keyOffset, addToFront }),
+  );
 
 export const movePlaybackQueueEntry = async (
   id: string,
   targetIndex: number,
 ): Promise<PlaybackQueueEntry[]> =>
-  parseQueue(await invoke('move_playback_queue_entry', { id, targetIndex }));
+  parsePlaybackQueue(await invoke('move_playback_queue_entry', { id, targetIndex }));
 
 export const removePlaybackQueueEntry = async (id: string): Promise<PlaybackQueueEntry[]> =>
-  parseQueue(await invoke('remove_playback_queue_entry', { id }));
+  parsePlaybackQueue(await invoke('remove_playback_queue_entry', { id }));
 
 export const clearPlaybackQueue = async (): Promise<PlaybackQueueEntry[]> =>
-  parseQueue(await invoke('clear_playback_queue'));
+  parsePlaybackQueue(await invoke('clear_playback_queue'));
 
 export const onPlaybackQueueChanged = async (
   callback: (entries: PlaybackQueueEntry[]) => void,
 ): Promise<UnlistenFn> =>
-  await listen<unknown>('playback-queue-changed', ({ payload }) => callback(parseQueue(payload)));
+  await listen<unknown>('playback-queue-changed', ({ payload }) =>
+    callback(parsePlaybackQueue(payload)),
+  );

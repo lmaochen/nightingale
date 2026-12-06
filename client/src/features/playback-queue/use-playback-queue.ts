@@ -18,6 +18,7 @@ import {
   type PreparePlaybackInput,
 } from '@/features/playback/mutations/use-prepare-playback-mutation';
 import { t } from '@/i18n';
+import { useLatestRef } from '@/shared/hooks/use-latest-ref';
 import { PLAYBACK_QUEUE } from '@/shared/query-keys';
 import type { Song } from '@/types/Song';
 
@@ -132,15 +133,26 @@ type StartInput = {
 };
 
 type StartResult = {
-  id: string;
+  entry: PlaybackQueueEntry;
   song: Song;
   entries: PlaybackQueueEntry[];
   target: PlaybackTarget;
   players: PlaybackPlayer[];
 };
 
-export function useStartNextPlaybackQueueSong(entries: PlaybackQueueEntry[]) {
+type StartOptions = {
+  /** The party booth started the song and takes the screen back afterwards. */
+  booth?: boolean;
+  /** The song could not be started; the entry is still first in the queue. */
+  onFailed?: () => void;
+};
+
+export function useStartNextPlaybackQueueSong(
+  entries: PlaybackQueueEntry[],
+  { booth = false, onFailed }: StartOptions = {},
+) {
   const queryClient = useQueryClient();
+  const onFailedRef = useLatestRef(onFailed);
   const { launch, reserveTarget } = usePlaybackLauncher();
   const { mutate, isLoading } = useMutation({
     mutationFn: async ({ entry, target, players }: StartInput): Promise<StartResult> => {
@@ -150,16 +162,18 @@ export function useStartNextPlaybackQueueSong(entries: PlaybackQueueEntry[]) {
         keyOffset: entry.keyOffset,
       });
       const nextEntries = await removePlaybackQueueEntry(entry.id);
-      return { id: entry.id, song, entries: nextEntries, target, players };
+      return { entry, song, entries: nextEntries, target, players };
     },
-    onSuccess: ({ id, song, entries: nextEntries, target, players }) => {
+    onSuccess: ({ entry, song, entries: nextEntries, target, players }) => {
       queryClient.setQueryData(PLAYBACK_QUEUE, nextEntries);
       void launch(
         {
           song,
           queuePlayback: true,
-          playbackId: id,
+          playbackId: entry.id,
           players: players.length > 0 ? players : undefined,
+          booth: booth ? true : undefined,
+          singer: entry.requestedBy?.name,
         },
         target,
       );
@@ -169,6 +183,7 @@ export function useStartNextPlaybackQueueSong(entries: PlaybackQueueEntry[]) {
       toast.error(
         t('playbackQueue.usePlaybackQueue.couldNotStartQueuedSong', { value1: error.message }),
       );
+      onFailedRef.current?.();
     },
   });
 
@@ -179,11 +194,12 @@ export function useStartNextPlaybackQueueSong(entries: PlaybackQueueEntry[]) {
       }
       const target = reserveTarget();
       if (target === undefined) {
+        onFailedRef.current?.();
         return;
       }
       mutate({ entry: entries[0], target, players });
     },
-    [entries, isLoading, mutate, reserveTarget],
+    [entries, isLoading, mutate, onFailedRef, reserveTarget],
   );
 
   return { playNext, isPreparing: isLoading };

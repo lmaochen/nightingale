@@ -9,7 +9,6 @@ use axum::http::HeaderMap;
 
 use crate::auth::AuthConfig;
 use crate::events::EventBus;
-use crate::jukebox::JukeboxStore;
 
 /// Where phones can reach the queue page. Phones resolve plain IP addresses
 /// far more reliably than mDNS names (`*.local` is unsupported on many
@@ -42,7 +41,6 @@ impl RemoteAddress {
 pub struct AppState {
     pub commands: CommandState,
     pub events: Arc<EventBus>,
-    pub(crate) jukebox: Arc<JukeboxStore>,
     remote: Arc<RwLock<RemoteControl>>,
     address: RemoteAddress,
     pub data_path_pinned: bool,
@@ -63,16 +61,9 @@ impl AppState {
         data_path_pinned: bool,
         library_pinned: bool,
     ) -> Self {
-        let config = app_core::AppConfig::load();
         Self {
             commands,
             events,
-            jukebox: Arc::new(JukeboxStore::new(
-                config.karaoke_enabled(),
-                config.karaoke_pin(),
-                config.karaoke_allow_guest_controls(),
-                config.guide_volume.unwrap_or(0.3),
-            )),
             remote: Arc::new(RwLock::new(remote)),
             address,
             data_path_pinned,
