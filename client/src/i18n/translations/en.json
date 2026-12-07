@@ -168,6 +168,8 @@
   "library.songDetails.songActions.stopAnalysisAndRemoveThisDescription": "Stop analysis and remove this song from the queue.",
   "library.songDetails.songActions.viewLyrics": "View lyrics",
   "library.songDetails.songDetailsHeader.closeSongDetails": "Close song details",
+  "library.songDetails.songDetailsHeader.timingConfidence": "Timing {{percent}}%",
+  "library.songDetails.songDetailsHeader.timingConfidenceHint": "How clearly the words were heard when timing the lyrics. Well-timed songs reach about 80%.",
   "library.songDetails.songDetailsSidebar.addToQueue": "Add to queue",
   "library.songDetails.songDetailsSidebar.playMultiplayer": "Play multiplayer",
   "library.songDetails.songDetailsSidebar.preparingPlayback": "Preparing playback…",

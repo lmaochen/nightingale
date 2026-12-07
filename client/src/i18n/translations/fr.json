@@ -168,6 +168,8 @@
   "library.songDetails.songActions.stopAnalysisAndRemoveThisDescription": "Arrêter l’analyse et retirer cette chanson de la file.",
   "library.songDetails.songActions.viewLyrics": "Voir les paroles",
   "library.songDetails.songDetailsHeader.closeSongDetails": "Fermer les détails de la chanson",
+  "library.songDetails.songDetailsHeader.timingConfidence": "Synchro {{percent}} %",
+  "library.songDetails.songDetailsHeader.timingConfidenceHint": "Netteté avec laquelle les mots ont été entendus lors de la synchronisation des paroles. Une chanson bien synchronisée atteint environ 80 %.",
   "library.songDetails.songDetailsSidebar.addToQueue": "Ajouter à la file",
   "library.songDetails.songDetailsSidebar.playMultiplayer": "Jouer en multijoueur",
   "library.songDetails.songDetailsSidebar.preparingPlayback": "Préparation de la lecture…",

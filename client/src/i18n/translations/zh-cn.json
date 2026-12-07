@@ -168,6 +168,8 @@
   "library.songDetails.songActions.stopAnalysisAndRemoveThisDescription": "停止分析并将此歌曲从队列中移除。",
   "library.songDetails.songActions.viewLyrics": "查看歌词",
   "library.songDetails.songDetailsHeader.closeSongDetails": "关闭歌曲详情",
+  "library.songDetails.songDetailsHeader.timingConfidence": "对时 {{percent}}%",
+  "library.songDetails.songDetailsHeader.timingConfidenceHint": "为歌词对时时听清歌词的程度。对时良好的歌曲约为 80%。",
   "library.songDetails.songDetailsSidebar.addToQueue": "加入队列",
   "library.songDetails.songDetailsSidebar.playMultiplayer": "多人播放",
   "library.songDetails.songDetailsSidebar.preparingPlayback": "正在准备播放…",

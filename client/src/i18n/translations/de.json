@@ -168,6 +168,8 @@
   "library.songDetails.songActions.stopAnalysisAndRemoveThisDescription": "Analyse stoppen und dieses Lied aus der Warteschlange entfernen.",
   "library.songDetails.songActions.viewLyrics": "Songtext ansehen",
   "library.songDetails.songDetailsHeader.closeSongDetails": "Lieddetails schließen",
+  "library.songDetails.songDetailsHeader.timingConfidence": "Timing {{percent}} %",
+  "library.songDetails.songDetailsHeader.timingConfidenceHint": "Wie deutlich die Wörter beim Timing des Liedtexts zu hören waren. Gut getimte Lieder erreichen etwa 80 %.",
   "library.songDetails.songDetailsSidebar.addToQueue": "Zur Warteschlange",
   "library.songDetails.songDetailsSidebar.playMultiplayer": "Mehrspieler starten",
   "library.songDetails.songDetailsSidebar.preparingPlayback": "Wiedergabe wird vorbereitet…",

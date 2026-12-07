@@ -75,6 +75,19 @@ export const SongDetailsHeader = ({
       ) : null}
       <span aria-hidden="true">·</span>
       <span className="tabular-nums">{formatSeconds(song.duration_secs)}</span>
+      {song.timing_confidence === null ? null : (
+        <>
+          <span aria-hidden="true">·</span>
+          <span
+            className="tabular-nums"
+            title={t('library.songDetails.songDetailsHeader.timingConfidenceHint')}
+          >
+            {t('library.songDetails.songDetailsHeader.timingConfidence', {
+              percent: Math.round(song.timing_confidence * 100),
+            })}
+          </span>
+        </>
+      )}
     </div>
   </header>
 );
