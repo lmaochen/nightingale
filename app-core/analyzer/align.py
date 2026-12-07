@@ -17,6 +17,9 @@ from whisper_compat import progress, align_device_for, compute_type_for, align_w
 # words fit the vocals better by this much mean aligner confidence; smaller
 # differences are noise between near-identical versions.
 ALTERNATIVE_FIT_MARGIN = 0.02
+# A version timed for a release of another length has to win by more: its
+# shifted line windows can score a little higher without being better placed.
+OTHER_RECORDING_FIT_MARGIN = 0.08
 
 
 def align_lyrics(
@@ -88,7 +91,11 @@ def align_lyrics(
             f"[nightingale:LOG] Lyrics version {index + 2} fits {fit:.3f}, best so far {best_fit:.3f}",
             flush=True,
         )
-        if fit > best_fit + ALTERNATIVE_FIT_MARGIN:
+        margin = (
+            OTHER_RECORDING_FIT_MARGIN if version.get("other_recording") is True
+            else ALTERNATIVE_FIT_MARGIN
+        )
+        if fit > best_fit + margin:
             best_fit = fit
             result["segments"] = other
             result["lyrics"] = {"lines": version["lines"], "windows": version["windows"]}

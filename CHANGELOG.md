@@ -29,7 +29,7 @@ below.
 - Lyric placement and size can be changed during a song, from the settings on the playing screen and from the phone remote, and by guests at a party.
 - On very wide windows the interface no longer grows oversized: its size now follows the window's height as well as its width.
 - The last word of a line before a long instrumental part or outro no longer lights up in the middle of it. Re-analyze a song's lyrics to pick this up.
-- Nightingale now looks for a song's timed lyrics in more places (LRCLIB's entry for the exact recording, Kugou and QQ Music), tries the versions it finds against the vocals and keeps the one that fits best, instead of always taking the first. Refetch a song's lyrics to pick this up.
+- Nightingale now looks for a song's timed lyrics in more places (LRCLIB's entry for the exact recording, Kugou and QQ Music), tries the versions it finds against the vocals and keeps the one that fits best, instead of always taking the first. When the only timed lyrics are for a release of another length, such as the album track of a music video, they are tried too and used when they clearly fit better. Refetch a song's lyrics to pick this up.
 - Choruses and other parts that are sung again but written only once in the lyrics now show their lines each time they are sung, instead of leaving the screen empty. Re-analyze a song's lyrics to pick this up.
 - Songs whose lyric timing came out uncertain show a small warning badge in the library, so you know which ones to refetch lyrics for before a party. The song details panel also shows each song's timing confidence as a percentage.
 - Songs waiting for or in analysis show roughly when they will be ready, and Analyze next moves a song to the front of the analysis queue.

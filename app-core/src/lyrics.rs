@@ -606,9 +606,24 @@ const MAX_LYRICS_ALTERNATIVES: usize = 3;
 struct FetchedLyrics<'a> {
     #[serde(flatten)]
     lyrics: &'a LyricsFile,
-    #[serde(skip_serializing_if = "<[LyricsFile]>::is_empty")]
-    alternatives: &'a [LyricsFile],
+    #[serde(skip_serializing_if = "<[LyricsAlternative]>::is_empty")]
+    alternatives: &'a [LyricsAlternative],
 }
+
+#[derive(Serialize)]
+struct LyricsAlternative {
+    #[serde(flatten)]
+    lyrics: LyricsFile,
+    /// Timed for a release of another length, such as the album track of a
+    /// music video. The analyzer shifts it onto this recording and only keeps
+    /// it when it fits the vocals clearly better.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    other_recording: bool,
+}
+
+/// Line-timed LRCLIB versions of another length that are compared when no
+/// version matches this recording's length.
+const MAX_OTHER_RECORDING_ALTERNATIVES: usize = 2;
 
 /// Versions from Kugou and QQ Music compared on top of the LRCLIB ones.
 const MAX_OTHER_SOURCE_ALTERNATIVES: usize = 2;
@@ -707,21 +722,33 @@ pub(crate) fn fetch_lrclib_lyrics(song: &Song, cache: &CacheDir) -> Option<PathB
     }
 
     let candidates = lrclib_candidates(song);
+    let same_length = |candidate: &&LrclibCandidate| {
+        (candidate.duration_secs - song.duration_secs).abs() <= SYNCED_DURATION_TOLERANCE_SECS
+    };
+    let line_timed = |candidate: &LrclibCandidate| {
+        let parsed = lrc::parse_lrc(candidate.synced_lyrics.as_deref()?).ok()?;
+        Some(line_timed_lyrics(&parsed))
+    };
     let mut timed = candidates
         .iter()
-        .filter(|candidate| {
-            (candidate.duration_secs - song.duration_secs).abs() <= SYNCED_DURATION_TOLERANCE_SECS
-        })
-        .filter_map(|candidate| {
-            let parsed = lrc::parse_lrc(candidate.synced_lyrics.as_deref()?).ok()?;
-            Some((candidate, line_timed_lyrics(&parsed)))
-        });
+        .filter(same_length)
+        .filter_map(|candidate| Some((candidate, line_timed(candidate)?)));
     let mut extras = lyrics_sources::timed_versions(song)
         .into_iter()
         .filter_map(|text| lrc::parse_lrc(&text).ok())
         .map(|parsed| line_timed_lyrics(&parsed));
 
-    let lyrics = match timed.next() {
+    let picked = timed.next();
+    let other_recordings: Vec<LyricsFile> = if picked.is_none() {
+        candidates
+            .iter()
+            .filter(|candidate| !same_length(candidate))
+            .filter_map(line_timed)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let lyrics = match picked {
         Some((pick, lyrics)) => {
             info!(
                 "[lrclib] Picked \"{}\" from \"{}\" (duration {:.0}s, delta {:.1}s)",
@@ -745,6 +772,17 @@ pub(crate) fn fetch_lrclib_lyrics(song: &Song, cache: &CacheDir) -> Option<PathB
     add_distinct(&mut alternatives, &lyrics, others, MAX_LYRICS_ALTERNATIVES);
     let limit = alternatives.len() + MAX_OTHER_SOURCE_ALTERNATIVES;
     add_distinct(&mut alternatives, &lyrics, extras.collect(), limit);
+    let this_recording = alternatives.len();
+    let limit = this_recording + MAX_OTHER_RECORDING_ALTERNATIVES;
+    add_distinct(&mut alternatives, &lyrics, other_recordings, limit);
+    let alternatives: Vec<LyricsAlternative> = alternatives
+        .into_iter()
+        .enumerate()
+        .map(|(index, lyrics)| LyricsAlternative {
+            lyrics,
+            other_recording: index >= this_recording,
+        })
+        .collect();
 
     info!(
         "[lrclib] Extracted {} lines (line timings: {}), {} other timed versions to compare",
