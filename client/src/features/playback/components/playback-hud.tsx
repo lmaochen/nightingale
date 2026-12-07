@@ -43,6 +43,7 @@ import type { AppConfig } from '@/types/AppConfig';
 
 import { LiveStars } from './live-stars';
 import { HudSetting, HudSettingValue, ShortcutKeys } from './playback-hud-setting';
+import { PlaybackLyricsControl } from './playback-lyrics-control';
 import { PlaybackTransportControls } from './playback-transport-controls';
 import { PlaybackVolumeControl } from './playback-volume-control';
 import { isPixabayTheme, themeKey, themeName, type PlaybackTheme } from './theme';
@@ -420,6 +421,7 @@ function HudSettings({
             showShortcuts={showShortcuts}
             expanded={view === 'expanded'}
           />
+          <PlaybackLyricsControl config={config} expanded={view === 'expanded'} />
         </div>
       )}
       <SettingsToggle
@@ -705,6 +707,7 @@ function PlaybackHudImpl({
               showShortcuts={false}
               expanded
             />
+            <PlaybackLyricsControl config={config} expanded />
           </div>
         </div>
       </div>

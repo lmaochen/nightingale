@@ -26,7 +26,8 @@ below.
 ### Improvements
 
 - Long stretches without lyrics in the middle of a song can be skipped with a Skip to lyrics button (or Enter), also from the phone remote and from guests' phones at a party.
-- Lyric placement and size can be changed during a song from the phone remote, and by guests at a party.
+- Lyric placement and size can be changed during a song, from the settings on the playing screen and from the phone remote, and by guests at a party.
+- On very wide windows the interface no longer grows oversized: its size now follows the window's height as well as its width.
 - The last word of a line before a long instrumental part or outro no longer lights up in the middle of it. Re-analyze a song's lyrics to pick this up.
 - Nightingale now looks for a song's timed lyrics in more places (LRCLIB's entry for the exact recording, Kugou and QQ Music), tries the versions it finds against the vocals and keeps the one that fits best, instead of always taking the first. Refetch a song's lyrics to pick this up.
 - Choruses and other parts that are sung again but written only once in the lyrics now show their lines each time they are sung, instead of leaving the screen empty. Re-analyze a song's lyrics to pick this up.

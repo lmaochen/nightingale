@@ -217,7 +217,7 @@
   html {
     @apply font-sans;
 
-    font-size: clamp(20px, 1vw, 64px);
+    font-size: clamp(20px, min(1vw, 1.7778vh), 64px);
   }
 
   @media (width <= 767px) {
