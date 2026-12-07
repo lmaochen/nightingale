@@ -9,6 +9,7 @@ mod library_menu;
 mod library_model;
 mod lrc;
 mod lyrics;
+mod lyrics_sources;
 pub mod media_server;
 pub mod nge_format;
 mod party;

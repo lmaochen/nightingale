@@ -10,6 +10,7 @@ use crate::analyzer::{
 use crate::cache::CacheDir;
 use crate::library_db;
 use crate::lrc::{self, ParsedLrc};
+use crate::lyrics_sources;
 use crate::song::{Song, SongOrigin, TranscriptSource, read_transcript_meta};
 use crate::usdx::decode_text;
 
@@ -116,29 +117,24 @@ pub(crate) fn lrclib_candidates(song: &Song) -> Vec<LrclibCandidate> {
         song.duration_secs, song.album
     );
 
-    let url = format!(
+    let by_fields = format!(
         "https://lrclib.net/api/search?track_name={}&artist_name={}",
         urlencoding::encode(title),
         urlencoding::encode(artist),
     );
-    let resp = match agent
-        .get(&url)
-        .header("User-Agent", "Nightingale/1.0")
-        .call()
-    {
-        Ok(r) => r,
-        Err(e) => {
-            warn!("[lrclib] Search request failed: {e}");
-            return Vec::new();
+    let by_text = format!(
+        "https://lrclib.net/api/search?q={}",
+        urlencoding::encode(&format!("{artist} {title}")),
+    );
+    let mut results = lrclib_search(&agent, &by_fields);
+    for found in lrclib_search(&agent, &by_text) {
+        let listed = results.iter().any(|other| {
+            other.synced_lyrics == found.synced_lyrics && other.plain_lyrics == found.plain_lyrics
+        });
+        if !listed && same_song(&found, song) {
+            results.push(found);
         }
-    };
-    let results: Vec<LrclibCandidate> = match resp.into_body().read_json() {
-        Ok(r) => r,
-        Err(e) => {
-            warn!("[lrclib] Failed to parse search results: {e}");
-            return Vec::new();
-        }
-    };
+    }
 
     let mut with_lyrics: Vec<_> = results
         .into_iter()
@@ -166,30 +162,103 @@ pub(crate) fn lrclib_candidates(song: &Song) -> Vec<LrclibCandidate> {
         album_bonus + duration_penalty
     });
 
-    with_lyrics
+    let mut candidates: Vec<_> = with_lyrics
         .into_iter()
-        .filter_map(|mut r| {
-            r.lines = r
-                .plain_lyrics
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            // Normalize empty synced payloads to `None` so the frontend can
-            // treat "has LRC" as a simple presence check.
-            if r.synced_lyrics
-                .as_deref()
-                .is_some_and(|s| s.trim().is_empty())
-            {
-                r.synced_lyrics = None;
-            }
-            if r.lines.is_empty() && r.synced_lyrics.is_none() {
-                None
-            } else {
-                Some(r)
-            }
-        })
-        .collect()
+        .filter_map(with_lyric_lines)
+        .collect();
+    if let Some(exact) = lrclib_exact_match(&agent, song).and_then(with_lyric_lines) {
+        let listed = candidates
+            .iter()
+            .any(|other| other.synced_lyrics == exact.synced_lyrics && other.lines == exact.lines);
+        if !listed {
+            candidates.insert(candidates.len().min(1), exact);
+        }
+    }
+    candidates
+}
+
+fn with_lyric_lines(mut candidate: LrclibCandidate) -> Option<LrclibCandidate> {
+    candidate.lines = candidate
+        .plain_lyrics
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    // Normalize empty synced payloads to `None` so the frontend can
+    // treat "has LRC" as a simple presence check.
+    if candidate
+        .synced_lyrics
+        .as_deref()
+        .is_some_and(|s| s.trim().is_empty())
+    {
+        candidate.synced_lyrics = None;
+    }
+    if candidate.lines.is_empty() && candidate.synced_lyrics.is_none() {
+        None
+    } else {
+        Some(candidate)
+    }
+}
+
+/// LRCLIB's lookup by full track signature. It returns the entry filed for this
+/// exact recording, which the title-and-artist search often does not list. It is
+/// not reliably the better one, so it joins the list right after the top result.
+fn lrclib_exact_match(agent: &ureq::Agent, song: &Song) -> Option<LrclibCandidate> {
+    let mut url = format!(
+        "https://lrclib.net/api/get?track_name={}&artist_name={}&duration={}",
+        urlencoding::encode(&song.title),
+        urlencoding::encode(&song.artist),
+        song.duration_secs.round()
+    );
+    if !song.album.is_empty() && song.album != "Unknown Album" {
+        url.push_str("&album_name=");
+        url.push_str(&urlencoding::encode(&song.album));
+    }
+
+    let response = agent
+        .get(&url)
+        .header("User-Agent", "Nightingale/1.0")
+        .call()
+        .ok()?;
+    let exact: LrclibCandidate = response.into_body().read_json().ok()?;
+    info!("[lrclib] Found an entry for this exact recording");
+    Some(exact)
+}
+
+/// Free-text results can be another song that merely shares words with the
+/// query, so they must carry this song's title and one of its artists.
+fn same_song(candidate: &LrclibCandidate, song: &Song) -> bool {
+    let title = lyrics_sources::comparable(&candidate.track_name);
+    let artist = lyrics_sources::comparable(&candidate.artist_name);
+    title == lyrics_sources::comparable(&song.title)
+        && song
+            .artist
+            .split([',', '/'])
+            .map(lyrics_sources::comparable)
+            .any(|name| !name.is_empty() && artist.contains(&name))
+}
+
+/// One LRCLIB search. The field search and the free-text search each return a
+/// limited page and often list different entries for the same song.
+fn lrclib_search(agent: &ureq::Agent, url: &str) -> Vec<LrclibCandidate> {
+    let response = match agent
+        .get(url)
+        .header("User-Agent", "Nightingale/1.0")
+        .call()
+    {
+        Ok(response) => response,
+        Err(e) => {
+            warn!("[lrclib] Search request failed: {e}");
+            return Vec::new();
+        }
+    };
+    match response.into_body().read_json() {
+        Ok(results) => results,
+        Err(e) => {
+            warn!("[lrclib] Failed to parse search results: {e}");
+            Vec::new()
+        }
+    }
 }
 
 pub fn search_lrclib_for_hash(file_hash: &str) -> Vec<LrclibCandidate> {
@@ -515,10 +584,116 @@ fn write_lyrics_json(
     file_hash: &str,
     lyrics: &LyricsFile,
 ) -> std::io::Result<PathBuf> {
+    write_json(cache, file_hash, lyrics)
+}
+
+fn write_json<T: Serialize>(
+    cache: &CacheDir,
+    file_hash: &str,
+    lyrics: &T,
+) -> std::io::Result<PathBuf> {
     let out = cache.lyrics_path(file_hash);
     let json = serde_json::to_vec_pretty(lyrics).map_err(std::io::Error::other)?;
     std::fs::write(&out, json)?;
     Ok(out)
+}
+
+/// Other line-timed versions of the same song sent along with the fetched
+/// lyrics; the analyzer keeps whichever fits the vocals best.
+const MAX_LYRICS_ALTERNATIVES: usize = 3;
+
+#[derive(Serialize)]
+struct FetchedLyrics<'a> {
+    #[serde(flatten)]
+    lyrics: &'a LyricsFile,
+    #[serde(skip_serializing_if = "<[LyricsFile]>::is_empty")]
+    alternatives: &'a [LyricsFile],
+}
+
+/// Versions from Kugou and QQ Music compared on top of the LRCLIB ones.
+const MAX_OTHER_SOURCE_ALTERNATIVES: usize = 2;
+
+fn add_distinct(
+    alternatives: &mut Vec<LyricsFile>,
+    primary: &LyricsFile,
+    versions: Vec<LyricsFile>,
+    limit: usize,
+) {
+    for version in versions {
+        if alternatives.len() >= limit {
+            break;
+        }
+        if !same_timed_lyrics(&version, primary)
+            && !alternatives
+                .iter()
+                .any(|kept| same_timed_lyrics(kept, &version))
+        {
+            alternatives.push(version);
+        }
+    }
+}
+
+fn same_timed_lyrics(a: &LyricsFile, b: &LyricsFile) -> bool {
+    let same_windows = match (&a.windows, &b.windows) {
+        (Some(a), Some(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(a, b)| a.start == b.start && a.end == b.end)
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    same_windows && a.lines == b.lines
+}
+
+/// Removes the lyrics version the analyzer reported from the transcript and
+/// returns it; the transcript itself only carries timed segments.
+fn take_transcript_lyrics(cache: &CacheDir, file_hash: &str) -> Option<LyricsFile> {
+    let path = cache.transcript_path(file_hash);
+    let mut transcript: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    let picked = transcript.as_object_mut()?.remove("lyrics")?;
+    match serde_json::to_vec_pretty(&transcript) {
+        Ok(json) => {
+            if let Err(e) = std::fs::write(&path, json) {
+                warn!("[lrclib] Failed to rewrite transcript: {e}");
+            }
+        }
+        Err(e) => warn!("[lrclib] Failed to encode transcript: {e}"),
+    }
+    serde_json::from_value(picked).ok()
+}
+
+/// After analysis, keep only the lyrics version the analyzer settled on: the
+/// one named in the transcript when an alternative fit the vocals better,
+/// otherwise the fetched one. Lyrics without alternatives are left untouched.
+pub(crate) fn settle_fetched_lyrics(cache: &CacheDir, file_hash: &str) {
+    #[derive(Deserialize)]
+    struct Fetched {
+        #[serde(flatten)]
+        lyrics: LyricsFile,
+        #[serde(default)]
+        alternatives: Vec<serde_json::Value>,
+    }
+
+    let Some(fetched) = std::fs::read(cache.lyrics_path(file_hash))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Fetched>(&bytes).ok())
+    else {
+        return;
+    };
+    if fetched.alternatives.is_empty() {
+        return;
+    }
+
+    let picked = take_transcript_lyrics(cache, file_hash);
+    if picked.is_some() {
+        info!("[lrclib] Another lyrics version fit the vocals better for {file_hash}");
+    }
+    if let Err(e) = write_lyrics_json(cache, file_hash, &picked.unwrap_or(fetched.lyrics)) {
+        warn!("[lrclib] Failed to settle lyrics: {e}");
+    }
 }
 
 pub(crate) fn fetch_lrclib_lyrics(song: &Song, cache: &CacheDir) -> Option<PathBuf> {
@@ -532,38 +707,57 @@ pub(crate) fn fetch_lrclib_lyrics(song: &Song, cache: &CacheDir) -> Option<PathB
     }
 
     let candidates = lrclib_candidates(song);
-    let timed = candidates
+    let mut timed = candidates
         .iter()
         .filter(|candidate| {
             (candidate.duration_secs - song.duration_secs).abs() <= SYNCED_DURATION_TOLERANCE_SECS
         })
-        .find_map(|candidate| {
+        .filter_map(|candidate| {
             let parsed = lrc::parse_lrc(candidate.synced_lyrics.as_deref()?).ok()?;
             Some((candidate, line_timed_lyrics(&parsed)))
         });
-    let (pick, lyrics) = match timed {
-        Some(timed) => timed,
-        None => {
-            let pick = candidates.first()?;
-            let lyrics = LyricsFile {
-                lines: pick.lines.clone(),
-                windows: None,
-            };
-            (pick, lyrics)
+    let mut extras = lyrics_sources::timed_versions(song)
+        .into_iter()
+        .filter_map(|text| lrc::parse_lrc(&text).ok())
+        .map(|parsed| line_timed_lyrics(&parsed));
+
+    let lyrics = match timed.next() {
+        Some((pick, lyrics)) => {
+            info!(
+                "[lrclib] Picked \"{}\" from \"{}\" (duration {:.0}s, delta {:.1}s)",
+                pick.track_name,
+                pick.album_name,
+                pick.duration_secs,
+                (pick.duration_secs - song.duration_secs).abs()
+            );
+            lyrics
         }
+        None => match extras.next() {
+            Some(lyrics) => lyrics,
+            None => LyricsFile {
+                lines: candidates.first()?.lines.clone(),
+                windows: None,
+            },
+        },
     };
+    let mut alternatives: Vec<LyricsFile> = Vec::new();
+    let others = timed.map(|(_, other)| other).collect::<Vec<_>>();
+    add_distinct(&mut alternatives, &lyrics, others, MAX_LYRICS_ALTERNATIVES);
+    let limit = alternatives.len() + MAX_OTHER_SOURCE_ALTERNATIVES;
+    add_distinct(&mut alternatives, &lyrics, extras.collect(), limit);
 
     info!(
-        "[lrclib] Picked \"{}\" from \"{}\" (duration {:.0}s, delta {:.1}s, line timings: {})",
-        pick.track_name,
-        pick.album_name,
-        pick.duration_secs,
-        (pick.duration_secs - song.duration_secs).abs(),
-        lyrics.windows.is_some()
+        "[lrclib] Extracted {} lines (line timings: {}), {} other timed versions to compare",
+        lyrics.lines.len(),
+        lyrics.windows.is_some(),
+        alternatives.len()
     );
-    info!("[lrclib] Extracted {} lines", lyrics.lines.len());
 
-    match write_lyrics_json(cache, &song.file_hash, &lyrics) {
+    let fetched = FetchedLyrics {
+        lyrics: &lyrics,
+        alternatives: &alternatives,
+    };
+    match write_json(cache, &song.file_hash, &fetched) {
         Ok(out) => {
             info!("[lrclib] Lyrics saved to {}", out.display());
             Some(out)

@@ -16,7 +16,7 @@ use crate::error::NightingaleError;
 use crate::eta::{RecentDurations, RunningJob, finish_times};
 use crate::library_db;
 use crate::library_model::{LibraryMenuFilters, SongTarget};
-use crate::lyrics::{fetch_lrclib_lyrics, write_lyrics_file};
+use crate::lyrics::{fetch_lrclib_lyrics, settle_fetched_lyrics, write_lyrics_file};
 use crate::remote_analyzer::{RemoteAnalyzer, RemoteJob, RemoteOutcome};
 use crate::song::{
     Song, SongOrigin, TranscriptSource, compute_file_hash, read_transcript_meta,
@@ -1308,6 +1308,7 @@ fn finalize_song(file_hash: &str, cache: &CacheDir) {
         if let Err(err) = crate::playback::ensure_playable_source_video(file_hash) {
             warn!("[analyzer] Playable source-video conversion failed for {file_hash}: {err}");
         }
+        settle_fetched_lyrics(cache, file_hash);
         let meta = read_transcript_meta(cache, file_hash);
         remove_from_queue(file_hash);
         update_song_analyzed(

@@ -13,6 +13,12 @@ from language import detect_language_multiwindow
 from whisper_compat import progress, align_device_for, compute_type_for, align_with_fallback, get_align_backend, load_whisper_model
 
 
+# Another fetched version of the lyrics replaces the first one only when its
+# words fit the vocals better by this much mean aligner confidence; smaller
+# differences are noise between near-identical versions.
+ALTERNATIVE_FIT_MARGIN = 0.02
+
+
 def align_lyrics(
     lyrics_path: str,
     vocals_path: str,
@@ -28,9 +34,10 @@ def align_lyrics(
       1. Load lyrics text from JSON
       2. Load vocals audio and detect vocal region via RMS
       3. Detect language
-      4. Probe multiple start offsets to find where vocals actually begin
-      5. Run final forced alignment from the best offset
-      6. Map aligned word timestamps back to original lyric lines
+      4. Run forced alignment and map word timestamps back to the lyric lines
+      5. Do the same for any alternative versions of the lyrics and keep the
+         one that fits the vocals best; the result then carries it as
+         ``lyrics`` so the caller can store what was actually used
     """
     import whisperx
 
@@ -38,6 +45,100 @@ def align_lyrics(
     with open(lyrics_path, "r", encoding="utf-8") as f:
         lyrics_data = json.load(f)
 
+    audio = whisperx.load_audio(vocals_path)
+    duration_secs = len(audio) / 16000
+    print(f"[nightingale:LOG] Vocals audio loaded: {len(audio)} samples ({duration_secs:.1f}s)", flush=True)
+
+    progress(56, "Detecting vocal regions...")
+    vocal_start, vocal_end = detect_vocal_region(audio)
+
+    a_device = align_device_for(device)
+    c_type = compute_type_for(device)
+
+    if language_override and language_override.strip().lower() not in ("unknown", "und", ""):
+        language = language_override
+        print(f"[nightingale:LOG] Using language override: '{language}'", flush=True)
+        progress(59, f"Language override: {language}")
+    else:
+        progress(58, "Detecting language...")
+        with gpu_model(f"whisper:{model_name}:lang_detect") as held:
+            model = load_whisper_model(
+                model_name, a_device, c_type, task="transcribe",
+            )
+            held.append(model)
+            language = detect_language_multiwindow(model, audio)
+        print(f"[nightingale:LOG] Detected language: '{language}'", flush=True)
+        progress(59, f"Detected language: {language}")
+
+    def align_version(version: dict) -> list[dict]:
+        return _align_version(
+            version, audio, language, vocal_start, vocal_end, device, a_device,
+            model_name, whisper_model, pre_align_cleanup,
+        )
+
+    segments = align_version(lyrics_data)
+    result = {"language": language, "segments": segments, "source": "lyrics"}
+
+    best_fit = _segments_fit(segments)
+    for index, version in enumerate(_alternative_versions(lyrics_data)):
+        print(f"[nightingale:LOG] Trying lyrics version {index + 2}", flush=True)
+        other = align_version(version)
+        fit = _segments_fit(other)
+        print(
+            f"[nightingale:LOG] Lyrics version {index + 2} fits {fit:.3f}, best so far {best_fit:.3f}",
+            flush=True,
+        )
+        if fit > best_fit + ALTERNATIVE_FIT_MARGIN:
+            best_fit = fit
+            result["segments"] = other
+            result["lyrics"] = {"lines": version["lines"], "windows": version["windows"]}
+
+    segments = result["segments"]
+    progress(90, f"Alignment complete: {len(segments)} segments, lang={language}")
+    if segments:
+        print(f"[nightingale:LOG] First segment: '{segments[0]['text'][:100]}'", flush=True)
+        print(f"[nightingale:LOG] Last segment: '{segments[-1]['text'][:100]}'", flush=True)
+
+    return result
+
+
+def _alternative_versions(lyrics_data: dict) -> list[dict]:
+    """Well-formed line-timed alternatives sent along with the lyrics."""
+    alternatives = lyrics_data.get("alternatives")
+    if not isinstance(alternatives, list):
+        return []
+    return [
+        version for version in alternatives
+        if isinstance(version, dict)
+        and isinstance(version.get("lines"), list)
+        and _line_windows(version.get("windows"), len(version["lines"])) is not None
+    ]
+
+
+def _segments_fit(segments: list[dict]) -> float:
+    """Mean aligner confidence over every word, counting unscored words as 0."""
+    scores = [
+        word.get("score") or 0.0
+        for segment in segments
+        for word in segment.get("words") or []
+    ]
+    return sum(scores) / len(scores) if scores else 0.0
+
+
+def _align_version(
+    lyrics_data: dict,
+    audio,
+    language: str,
+    vocal_start: float,
+    vocal_end: float,
+    device: str,
+    a_device: str,
+    model_name: str,
+    whisper_model,
+    pre_align_cleanup,
+) -> list[dict]:
+    """Align one version of the lyrics; returns its timed line segments."""
+    duration_secs = len(audio) / 16000
     lines = lyrics_data.get("lines", [])
     print(f"[nightingale:LOG] Lyrics loaded: {len(lines)} lines", flush=True)
     windows = _line_windows(lyrics_data.get("windows"), len(lines))
@@ -66,31 +167,6 @@ def align_lyrics(
             f"[nightingale:LOG] Lyric notes: {sum(len(s) for s in line_spans)}",
             flush=True,
         )
-
-    audio = whisperx.load_audio(vocals_path)
-    duration_secs = len(audio) / 16000
-    print(f"[nightingale:LOG] Vocals audio loaded: {len(audio)} samples ({duration_secs:.1f}s)", flush=True)
-
-    progress(56, "Detecting vocal regions...")
-    vocal_start, vocal_end = detect_vocal_region(audio)
-
-    a_device = align_device_for(device)
-    c_type = compute_type_for(device)
-
-    if language_override and language_override.strip().lower() not in ("unknown", "und", ""):
-        language = language_override
-        print(f"[nightingale:LOG] Using language override: '{language}'", flush=True)
-        progress(59, f"Language override: {language}")
-    else:
-        progress(58, "Detecting language...")
-        with gpu_model(f"whisper:{model_name}:lang_detect") as held:
-            model = load_whisper_model(
-                model_name, a_device, c_type, task="transcribe",
-            )
-            held.append(model)
-            language = detect_language_multiwindow(model, audio)
-        print(f"[nightingale:LOG] Detected language: '{language}'", flush=True)
-        progress(59, f"Detected language: {language}")
 
     line_token_pairs: list[list[tuple[str, str]]] | None = None
     if cjk.is_cjk(language):
@@ -143,11 +219,7 @@ def align_lyrics(
         )
         if qwen_segments is not None:
             _trim_words_to_vocals(qwen_segments, audio)
-            progress(90, f"Alignment complete: {len(qwen_segments)} segments, lang={language}")
-            if qwen_segments:
-                print(f"[nightingale:LOG] First segment: '{qwen_segments[0]['text'][:100]}'", flush=True)
-                print(f"[nightingale:LOG] Last segment: '{qwen_segments[-1]['text'][:100]}'", flush=True)
-            return {"language": language, "segments": qwen_segments, "source": "lyrics"}
+            return qwen_segments
         print(
             "[nightingale:LOG] Qwen lyrics alignment unavailable; falling back to wav2vec2 path",
             flush=True,
@@ -190,13 +262,8 @@ def align_lyrics(
         )
 
     _trim_words_to_vocals(segments, audio)
+    return segments
 
-    progress(90, f"Alignment complete: {len(segments)} segments, lang={language}")
-    if segments:
-        print(f"[nightingale:LOG] First segment: '{segments[0]['text'][:100]}'", flush=True)
-        print(f"[nightingale:LOG] Last segment: '{segments[-1]['text'][:100]}'", flush=True)
-
-    return {"language": language, "segments": segments, "source": "lyrics"}
 
 REPEAT_PAD_SECONDS = 1.0
 
