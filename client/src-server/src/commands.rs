@@ -7,9 +7,18 @@ use axum::{
 };
 use serde_json::Value;
 
+use crate::accounts::Identity;
 use crate::auth::{Access, ADMIN_CONFIG_KEYS};
 use crate::remote::REMOTE_COMMANDS;
 use crate::state::AppState;
+
+const PROFILE_COMMANDS: &[&str] = &[
+    "load_profiles",
+    "create_profile",
+    "switch_profile",
+    "delete_profile",
+    "add_score",
+];
 
 pub(crate) struct ApiError(CommandError);
 
@@ -24,6 +33,7 @@ impl IntoResponse for ApiError {
 pub(crate) async fn handle_cmd(
     State(state): State<AppState>,
     Extension(access): Extension<Access>,
+    identity: Option<Extension<Identity>>,
     AxumPath(name): AxumPath<String>,
     body: Option<Json<Value>>,
 ) -> Result<Json<Value>, ApiError> {
@@ -31,11 +41,34 @@ pub(crate) async fn handle_cmd(
     if access == Access::Member && name == "save_config" {
         keep_admin_settings(&mut payload);
     }
+    if PROFILE_COMMANDS.contains(&name.as_str()) {
+        let owner = identity
+            .filter(|_| access == Access::Member)
+            .map(|Extension(identity)| identity.account_id);
+        set_profile_owner(&mut payload, owner);
+    }
 
     app_api::dispatch(state.commands.clone(), &name, payload)
         .await
         .map(Json)
         .map_err(ApiError)
+}
+
+/// Profile commands act on the caller's own profiles. The owner always comes
+/// from the session, never from the request: a member's account, or nobody
+/// for the admin, who keeps the shared profiles.
+fn set_profile_owner(payload: &mut Value, owner: Option<String>) {
+    if !payload.is_object() {
+        *payload = Value::Object(serde_json::Map::new());
+    }
+    let Some(args) = payload.as_object_mut() else {
+        return;
+    };
+
+    match owner {
+        Some(owner) => args.insert("owner".to_string(), Value::String(owner)),
+        None => args.remove("owner"),
+    };
 }
 
 /// Members save playback and library preferences through `save_config`, which
@@ -74,7 +107,11 @@ pub(crate) async fn handle_remote_cmd(
             .into_response();
     }
 
-    let payload = body.map(|Json(value)| value).unwrap_or(Value::Null);
+    let mut payload = body.map(|Json(value)| value).unwrap_or(Value::Null);
+    if PROFILE_COMMANDS.contains(&name.as_str()) {
+        set_profile_owner(&mut payload, None);
+    }
+
     match app_api::dispatch(state.commands.clone(), &name, payload).await {
         Ok(value) => Json(value).into_response(),
         Err(error) => ApiError(error).into_response(),

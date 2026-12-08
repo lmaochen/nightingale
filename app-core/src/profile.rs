@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -21,7 +23,21 @@ pub struct ProfileStore {
     pub profiles: Vec<String>,
     #[serde(default)]
     pub scores: Vec<ScoreRecord>,
+    /// Profile name to the owner it belongs to. A profile without an entry is
+    /// shared: it belongs to the desktop user or, on a server with accounts,
+    /// to the admin.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[ts(skip)]
+    owners: HashMap<String, String>,
+    /// The active profile of each owner. `active` is the shared one.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[ts(skip)]
+    active_by_owner: HashMap<String, String>,
 }
+
+/// A profile name that already belongs to someone else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileNameTaken;
 
 impl ProfileStore {
     pub fn load() -> Self {
@@ -49,44 +65,123 @@ impl ProfileStore {
         }
     }
 
-    pub fn create_profile(&mut self, name: String) {
-        if !self.profiles.contains(&name) {
-            self.profiles.push(name.clone());
-        }
-
-        self.active = Some(name);
-
-        self.save();
+    /// What one owner sees: their own profiles and active profile, with
+    /// everyone's scores so leaderboards stay shared. `None` is the shared
+    /// owner.
+    #[must_use]
+    pub fn view_for(mut self, owner: Option<&str>) -> Self {
+        self.active = self.active_for(owner).map(str::to_string);
+        self.profiles = self
+            .profiles
+            .iter()
+            .filter(|name| self.owner_of(name) == owner)
+            .cloned()
+            .collect();
+        self.owners.clear();
+        self.active_by_owner.clear();
+        self
     }
 
-    pub fn switch_profile(&mut self, name: &str) {
-        if self.profiles.contains(&name.to_string()) {
-            self.active = Some(name.to_string());
+    /// Creates the profile for `owner` and makes it their active one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the name already belongs to a different owner.
+    pub fn create_profile(
+        &mut self,
+        name: String,
+        owner: Option<&str>,
+    ) -> Result<(), ProfileNameTaken> {
+        if self.profiles.contains(&name) {
+            if self.owner_of(&name) != owner {
+                return Err(ProfileNameTaken);
+            }
+        } else {
+            self.profiles.push(name.clone());
+            if let Some(owner) = owner {
+                self.owners.insert(name.clone(), owner.to_string());
+            }
+        }
 
+        self.set_active(owner, Some(name));
+        self.save();
+        Ok(())
+    }
+
+    pub fn switch_profile(&mut self, name: &str, owner: Option<&str>) {
+        if self.owns(name, owner) {
+            self.set_active(owner, Some(name.to_string()));
             self.save();
         }
     }
 
-    pub fn delete_profile(&mut self, name: &str) {
-        self.profiles.retain(|n| n != name);
+    pub fn delete_profile(&mut self, name: &str, owner: Option<&str>) {
+        if !self.owns(name, owner) {
+            return;
+        }
 
+        self.profiles.retain(|n| n != name);
+        self.owners.remove(name);
         self.scores.retain(|r| r.profile != name);
 
-        if self.active.as_deref() == Some(name) {
-            self.active = self.profiles.first().cloned();
+        if self.active_for(owner) == Some(name) {
+            let next = self
+                .profiles
+                .iter()
+                .find(|candidate| self.owner_of(candidate) == owner)
+                .cloned();
+            self.set_active(owner, next);
         }
 
         self.save();
     }
 
-    pub fn add_score(&mut self, song_hash: &str, score: u32, profile: Option<&str>) {
-        let profile = match profile.or(self.active.as_deref()) {
-            Some(profile) if self.profiles.iter().any(|candidate| candidate == profile) => {
-                profile.to_string()
-            }
+    /// Hands an owner's profiles to the shared owner, keeping their scores.
+    pub fn release_owner(&mut self, owner: &str) {
+        self.owners.retain(|_, candidate| candidate != owner);
+        self.active_by_owner.remove(owner);
+        self.save();
+    }
+
+    pub fn add_score(
+        &mut self,
+        song_hash: &str,
+        score: u32,
+        profile: Option<&str>,
+        owner: Option<&str>,
+    ) {
+        let profile = match profile.or(self.active_for(owner)) {
+            Some(profile) if self.owns(profile, owner) => profile.to_string(),
             _ => return,
         };
         self.record_score(song_hash, score, profile);
+    }
+
+    fn owner_of(&self, name: &str) -> Option<&str> {
+        self.owners.get(name).map(String::as_str)
+    }
+
+    fn owns(&self, name: &str, owner: Option<&str>) -> bool {
+        self.profiles.iter().any(|candidate| candidate == name) && self.owner_of(name) == owner
+    }
+
+    fn active_for(&self, owner: Option<&str>) -> Option<&str> {
+        match owner {
+            Some(owner) => self.active_by_owner.get(owner).map(String::as_str),
+            None => self.active.as_deref(),
+        }
+    }
+
+    fn set_active(&mut self, owner: Option<&str>, name: Option<String>) {
+        match (owner, name) {
+            (Some(owner), Some(name)) => {
+                self.active_by_owner.insert(owner.to_string(), name);
+            }
+            (Some(owner), None) => {
+                self.active_by_owner.remove(owner);
+            }
+            (None, name) => self.active = name,
+        }
     }
 
     /// Records a party singer's score under their own name, adding the profile
@@ -125,7 +220,7 @@ impl ProfileStore {
     }
 
     pub fn top_scores_for_song(&self, song_hash: &str, limit: usize) -> Vec<(String, u32)> {
-        let mut best: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+        let mut best: HashMap<&str, u32> = HashMap::new();
         for record in &self.scores {
             if record.song_hash == song_hash {
                 let entry = best.entry(&record.profile).or_insert(0);

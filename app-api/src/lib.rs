@@ -437,23 +437,29 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
         }
 
         // ── Profile ──────────────────────────────────────────────────────
-        "load_profiles" => Ok(serde_json::to_value(ProfileStore::load()).map_err(serde_err)?),
+        "load_profiles" => {
+            let args: OwnerArgs = serde_json::from_value(payload).unwrap_or_default();
+            let view = ProfileStore::load().view_for(args.owner.as_deref());
+            Ok(serde_json::to_value(view).map_err(serde_err)?)
+        }
         "create_profile" => {
-            let args: NameArgs = deserialize(payload)?;
+            let args: ProfileArgs = deserialize(payload)?;
             let mut store = ProfileStore::load();
-            store.create_profile(args.name);
+            store
+                .create_profile(args.name, args.owner.as_deref())
+                .map_err(|_| ApiError::bad_request("That profile name is already taken."))?;
             Ok(Value::Null)
         }
         "switch_profile" => {
-            let args: NameArgs = deserialize(payload)?;
+            let args: ProfileArgs = deserialize(payload)?;
             let mut store = ProfileStore::load();
-            store.switch_profile(&args.name);
+            store.switch_profile(&args.name, args.owner.as_deref());
             Ok(Value::Null)
         }
         "delete_profile" => {
-            let args: NameArgs = deserialize(payload)?;
+            let args: ProfileArgs = deserialize(payload)?;
             let mut store = ProfileStore::load();
-            store.delete_profile(&args.name);
+            store.delete_profile(&args.name, args.owner.as_deref());
             Ok(Value::Null)
         }
         "add_score" => {
@@ -463,10 +469,16 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
                 song_hash: String,
                 score: u32,
                 profile: Option<String>,
+                owner: Option<String>,
             }
             let args: Args = deserialize(payload)?;
             let mut store = ProfileStore::load();
-            store.add_score(&args.song_hash, args.score, args.profile.as_deref());
+            store.add_score(
+                &args.song_hash,
+                args.score,
+                args.profile.as_deref(),
+                args.owner.as_deref(),
+            );
             Ok(Value::Null)
         }
         "add_singer_score" => {
@@ -1319,10 +1331,19 @@ fn deserialize<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T, ApiError
     serde_json::from_value(value).map_err(|e| ApiError::bad_request(format!("invalid args: {e}")))
 }
 
+/// Whose profiles a profile command acts on. Adapters with accounts set
+/// `owner`; without it the shared profiles are used.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnerArgs {
+    owner: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NameArgs {
+struct ProfileArgs {
     name: String,
+    owner: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -70,7 +70,17 @@ pub(crate) async fn remove_account(
         .remove_account(&id, &identity.account_id)
         .await
     {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            // The removed account's profiles and scores go to the admin.
+            let released = tokio::task::spawn_blocking(move || {
+                app_core::ProfileStore::load().release_owner(&id);
+            })
+            .await;
+            if released.is_err() {
+                tracing::warn!("could not hand over the removed account's profiles");
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(error) => failure(error),
     }
 }

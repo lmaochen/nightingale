@@ -446,6 +446,9 @@ pub(crate) async fn register_submit(
     {
         Ok(token) => {
             tracing::info!("account registered with an invite code");
+            if let Some(identity) = auth.accounts.identity(&token).await {
+                create_own_profile(identity).await;
+            }
             signed_in("/", &token, &headers)
         }
         Err(error) => {
@@ -473,6 +476,18 @@ pub(crate) async fn logout(State(state): State<AppState>, headers: HeaderMap) ->
     let mut response = Redirect::to("/login").into_response();
     set_cookie(&mut response, "", 0, is_https(&headers));
     response
+}
+
+/// A new member starts with a profile under their username. A name someone
+/// else already uses is left alone; the member then picks their own.
+async fn create_own_profile(identity: Identity) {
+    let created = tokio::task::spawn_blocking(move || {
+        app_core::ProfileStore::load().create_profile(identity.username, Some(&identity.account_id))
+    })
+    .await;
+    if !matches!(created, Ok(Ok(()))) {
+        tracing::info!("no profile created for the new account");
+    }
 }
 
 fn signed_in(next: &str, token: &str, headers: &HeaderMap) -> Response {
