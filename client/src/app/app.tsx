@@ -2,8 +2,9 @@ import './app.css';
 
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router';
 
+import { canAdminister } from '@/bridge/account';
 import { UPDATES_SUPPORTED } from '@/bridge/platform';
 import { loadInterfaceLanguage } from '@/bridge/remote-control';
 import { LibraryPage } from '@/features/library/library-page';
@@ -62,7 +63,10 @@ const InnerWrapper = () => (
           <Routes>
             <Route path="/" element={<MenuLayout />}>
               <Route index element={<LibraryPage />} />
-              <Route path="settings" element={<SettingsPage />} />
+              <Route
+                path="settings"
+                element={canAdminister() ? <SettingsPage /> : <Navigate to="/" replace />}
+              />
             </Route>
             <Route path="/playback" element={<Playback />} />
             <Route path="/host" element={<PartyBoothPage />} />

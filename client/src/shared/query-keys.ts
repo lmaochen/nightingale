@@ -24,3 +24,4 @@ export const SONG_REQUEST_QUEUE = ['song-request-queue'];
 export const SONG_REQUEST_WATCHES = ['song-request-watches'];
 export const REMOTE_MICROPHONES = ['remote-microphones'];
 export const REMOTE_LANGUAGE = ['remote-language'];
+export const ACCOUNTS = ['accounts'];

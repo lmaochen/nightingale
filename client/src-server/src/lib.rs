@@ -1,3 +1,5 @@
+mod account_api;
+mod accounts;
 mod auth;
 mod backgrounds;
 mod bootstrap;
@@ -16,7 +18,7 @@ pub use state::{AppState, RemoteAddress};
 use axum::{
     extract::DefaultBodyLimit,
     middleware,
-    routing::{any, get, post},
+    routing::{any, delete, get, post},
     Json, Router,
 };
 
@@ -40,7 +42,19 @@ pub fn router(state: AppState) -> Router {
         .route("/media/:hash/:kind", get(media::handle_hashed))
         .route("/ws", any(ws::handle_upgrade))
         .route("/api/karaoke/invite", get(auth::karaoke_invite))
+        .route("/api/accounts", get(account_api::overview))
+        .route("/api/accounts/invites", post(account_api::create_invite))
+        .route(
+            "/api/accounts/invites/:id",
+            delete(account_api::revoke_invite),
+        )
+        .route("/api/accounts/:id", delete(account_api::remove_account))
         .route("/login", get(auth::login_page).post(auth::login_submit))
+        .route("/setup", post(auth::setup_submit))
+        .route(
+            "/register",
+            get(auth::register_page).post(auth::register_submit),
+        )
         .route("/logout", get(auth::logout))
         .fallback(static_files::handle)
         .layer(middleware::from_fn_with_state(state.clone(), auth::gate))

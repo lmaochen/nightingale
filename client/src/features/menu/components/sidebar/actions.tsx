@@ -6,16 +6,19 @@ import {
   DownloadIcon,
   HeartIcon,
   InfoIcon,
+  LogOutIcon,
   PartyPopperIcon,
   SearchIcon,
   RefreshCcwDotIcon,
   SmartphoneIcon,
   TrophyIcon,
   UserIcon,
+  UsersIcon,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
+import { canAdminister, getAccount, signOut } from '@/bridge/account';
 import { analyzerSetupRefreshNeeded } from '@/bridge/config';
 import { EXIT_SUPPORTED } from '@/bridge/exit';
 import { useDialog } from '@/features/menu/hooks/use-dialog';
@@ -95,6 +98,62 @@ const AvatarBadges = ({
         />
       )}
     </span>
+  );
+};
+
+const SetupGroup = ({ refreshNeeded, onRun }: { refreshNeeded: boolean; onRun: () => void }) => {
+  if (!canAdminister()) {
+    return null;
+  }
+
+  return (
+    <>
+      <DropdownMenuLabel>{t('menu.sidebar.actions.setup')}</DropdownMenuLabel>
+      <DropdownMenuGroup>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuItem onClick={onRun}>
+              <RefreshCcwDotIcon />
+              {t('menu.sidebar.actions.reRunSetup')}
+              {refreshNeeded && (
+                <span
+                  aria-label={t('menu.sidebar.actions.setupOptimizationsHint')}
+                  className="ml-auto size-2 rounded-full bg-blue-500"
+                />
+              )}
+            </DropdownMenuItem>
+          </TooltipTrigger>
+          {refreshNeeded && (
+            <TooltipContent side="right">
+              {t('menu.sidebar.actions.setupOptimizationsHint')}
+            </TooltipContent>
+          )}
+        </Tooltip>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+    </>
+  );
+};
+
+const AccountItems = ({ onManage }: { onManage: () => void }) => {
+  const account = getAccount();
+  if (account === null) {
+    return null;
+  }
+
+  return (
+    <>
+      {account.role === 'admin' && (
+        <DropdownMenuItem onClick={onManage}>
+          <UsersIcon />
+          {t('accounts.title')}
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onClick={signOut}>
+        <LogOutIcon />
+        {t('accounts.signOut', { username: account.username })}
+      </DropdownMenuItem>
+    </>
   );
 };
 
@@ -222,29 +281,10 @@ export const Actions = ({ registerCallback, focusedSidebarIndex }: ActionsProps)
             collisionPadding={8}
             className="min-w-56"
           >
-            <DropdownMenuLabel>{t('menu.sidebar.actions.setup')}</DropdownMenuLabel>
-            <DropdownMenuGroup>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuItem onClick={() => setShouldRunSetup(true)}>
-                    <RefreshCcwDotIcon />
-                    {t('menu.sidebar.actions.reRunSetup')}
-                    {setupRefreshNeeded === true && (
-                      <span
-                        aria-label={t('menu.sidebar.actions.setupOptimizationsHint')}
-                        className="ml-auto size-2 rounded-full bg-blue-500"
-                      />
-                    )}
-                  </DropdownMenuItem>
-                </TooltipTrigger>
-                {setupRefreshNeeded === true && (
-                  <TooltipContent side="right">
-                    {t('menu.sidebar.actions.setupOptimizationsHint')}
-                  </TooltipContent>
-                )}
-              </Tooltip>
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
+            <SetupGroup
+              refreshNeeded={setupRefreshNeeded === true}
+              onRun={() => setShouldRunSetup(true)}
+            />
             <DropdownMenuLabel>{t('settings.tabs.general')}</DropdownMenuLabel>
             <DropdownMenuGroup>
               <DropdownMenuItem
@@ -259,18 +299,20 @@ export const Actions = ({ registerCallback, focusedSidebarIndex }: ActionsProps)
                 <TrophyIcon />
                 {t('menu.sidebar.actions.leaderboards')}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  setDropdownOpen(false);
-                  if (isMobile) {
-                    setOpen(false);
-                  }
-                  void navigate('/settings');
-                }}
-              >
-                <CogIcon />
-                {t('common.settings')}
-              </DropdownMenuItem>
+              {canAdminister() && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    setDropdownOpen(false);
+                    if (isMobile) {
+                      setOpen(false);
+                    }
+                    void navigate('/settings');
+                  }}
+                >
+                  <CogIcon />
+                  {t('common.settings')}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => setMode('request-song')}>
                 <SearchIcon />
                 {t('songRequests.title')}
@@ -323,6 +365,7 @@ export const Actions = ({ registerCallback, focusedSidebarIndex }: ActionsProps)
                 <InfoIcon />
                 {t('menu.sidebar.actions.about')}
               </DropdownMenuItem>
+              <AccountItems onManage={() => setMode('accounts')} />
               {EXIT_SUPPORTED && (
                 <DropdownMenuItem onClick={() => setMode('exit')}>
                   <DoorOpenIcon />

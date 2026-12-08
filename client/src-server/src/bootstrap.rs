@@ -1,7 +1,8 @@
 use app_core::{AppConfig, SongsStore};
-use axum::{extract::State, Json};
+use axum::{extract::State, Extension, Json};
 use serde::Serialize;
 
+use crate::accounts::Identity;
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -15,12 +16,18 @@ pub(crate) struct Bootstrap {
     /// The library folder is fixed by the operator (via
     /// `NIGHTINGALE_LIBRARY_PATH`), so the UI hides the folder-select action.
     library_pinned: bool,
+    /// The signed-in account. `None` for guests and for servers without
+    /// sign-in, where everyone has the full app.
+    account: Option<Identity>,
 }
 
 /// Replaces the `initialization_script` Tauri injects on window creation:
 /// the web client awaits this once and seeds `window.__NIGHTINGALE_*` from
 /// the response before mounting React.
-pub(crate) async fn handle(State(state): State<AppState>) -> Json<Bootstrap> {
+pub(crate) async fn handle(
+    State(state): State<AppState>,
+    identity: Option<Extension<Identity>>,
+) -> Json<Bootstrap> {
     let config = AppConfig::load();
     let songs_meta = SongsStore::load_meta();
     Json(Bootstrap {
@@ -28,5 +35,6 @@ pub(crate) async fn handle(State(state): State<AppState>) -> Json<Bootstrap> {
         songs_meta,
         data_path_pinned: state.data_path_pinned,
         library_pinned: state.library_pinned,
+        account: identity.map(|Extension(identity)| identity),
     })
 }

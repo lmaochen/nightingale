@@ -13,6 +13,7 @@ export type DialogMode =
   | 'update'
   | 'donate'
   | 'request-song'
+  | 'accounts'
   | 'reanalyze-all'
   | 'clear-playback-queue'
   | 'folder-source-confirm'

@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { Outlet, useLocation } from 'react-router';
 
 import { EXIT_SUPPORTED } from '@/bridge/exit';
+import { AccountsDialog } from '@/features/accounts/components/accounts-dialog';
 import { EditLyricsDialog } from '@/features/lyrics/components';
 import { SelectLanguageDialog } from '@/features/lyrics/components/language';
 import { ViewLyricsDialog } from '@/features/lyrics/components/view-lyrics';
@@ -72,6 +73,7 @@ export const MenuLayout = () => {
       <UpdateDialog />
       <DonateDialog />
       <RequestSongDialog />
+      <AccountsDialog />
       <ReanalyzeAllDialog />
       <SelectLanguageDialog />
       <EditLyricsDialog />

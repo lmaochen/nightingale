@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { accountSchema } from '@/bridge/account';
 import { PLAYER_COLOR_VALUES } from '@/shared/player-colors';
 import type { AppConfig } from '@/types/AppConfig';
 import type { CachePaths } from '@/types/CachePaths';
@@ -278,6 +279,7 @@ export const webBootstrapSchema = z.object({
   songsMeta: songsMetaSchema,
   dataPathPinned: z.boolean().optional(),
   libraryPinned: z.boolean().optional(),
+  account: accountSchema.nullish(),
 });
 
 export const playbackLocationStateSchema = z.object({

@@ -30,9 +30,11 @@ struct Args {
     #[arg(long, env = "NIGHTINGALE_REMOTE_URL")]
     remote_url: Option<String>,
 
-    /// Require this password for the full app. Guests join the karaoke lobby
-    /// through the QR invite on the host screen without it. Unset or empty
-    /// leaves the server open. Equivalent to `NIGHTINGALE_PASSWORD=...`.
+    /// Require an account for the full app. This password is asked for once,
+    /// to create the first (admin) account; everyone else registers with an
+    /// invite code from the admin. Guests join the karaoke lobby through the
+    /// QR invite on the host screen. Unset or empty leaves the server open.
+    /// Equivalent to `NIGHTINGALE_PASSWORD=...`.
     #[arg(long, env = "NIGHTINGALE_PASSWORD", hide_env_values = true)]
     password: Option<String>,
 }
@@ -73,6 +75,15 @@ async fn main() -> Result<(), String> {
         pin_folder_library(library);
     }
 
+    let auth = match server::AuthConfig::from_password(args.password.as_deref().unwrap_or_default())
+    {
+        Ok(auth) => auth,
+        Err(e) => {
+            tracing::error!("failed to load accounts: {e}");
+            std::process::exit(1);
+        }
+    };
+
     let events = Arc::new(EventBus::new());
     let commands = app_api::CommandState::new(events.clone());
     let state = AppState::new(
@@ -83,11 +94,9 @@ async fn main() -> Result<(), String> {
         data.is_some(),
         library.is_some(),
     )
-    .with_auth(server::AuthConfig::from_password(
-        args.password.as_deref().unwrap_or_default(),
-    ));
+    .with_auth(auth);
     if state_has_auth(args.password.as_deref()) {
-        tracing::info!("password sign-in enabled; guests join via the host QR invite");
+        tracing::info!("account sign-in enabled; guests join via the host QR invite");
     } else {
         tracing::warn!(
             "NIGHTINGALE_PASSWORD is not set; the server is open to anyone who can reach it"

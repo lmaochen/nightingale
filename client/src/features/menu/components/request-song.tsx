@@ -1,3 +1,4 @@
+import { canAdminister } from '@/bridge/account';
 import { useDialog } from '@/features/menu/hooks/use-dialog';
 import { SongRequestPanel } from '@/features/song-requests/components/song-request-panel';
 import { WatchedPlaylists } from '@/features/song-requests/components/watched-playlists';
@@ -26,7 +27,7 @@ export const RequestSongDialog = () => {
         </DialogHeader>
 
         {open && <SongRequestPanel audience="host" />}
-        {open && <WatchedPlaylists />}
+        {open && canAdminister() && <WatchedPlaylists />}
 
         <DialogFooter>
           <Button variant="outline" onClick={close}>

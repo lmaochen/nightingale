@@ -1,6 +1,7 @@
 import { BoxIcon, Trash2Icon, VideoIcon, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 
+import { canAdminister } from '@/bridge/account';
 import { useDialog, type ClearCacheTarget } from '@/features/menu/hooks/use-dialog';
 import { useMenuFocus } from '@/features/menu/providers/menu-focus-context';
 import { t, type TranslationKey } from '@/i18n';
@@ -25,11 +26,22 @@ export const CacheActions = ({ focusedSidebarIndex, registerCallback }: CacheAct
   const { setMode } = useDialog();
 
   const buttons = useMemo<CacheButton[]>(
-    () => [
-      { icon: Trash2Icon, label: 'menu.sidebar.cacheActions.clearAllCache', target: 'all' },
-      { icon: VideoIcon, label: 'menu.sidebar.cacheActions.clearVideosCache', target: 'videos' },
-      { icon: BoxIcon, label: 'menu.sidebar.cacheActions.clearModelsCache', target: 'models' },
-    ],
+    () =>
+      canAdminister()
+        ? [
+            { icon: Trash2Icon, label: 'menu.sidebar.cacheActions.clearAllCache', target: 'all' },
+            {
+              icon: VideoIcon,
+              label: 'menu.sidebar.cacheActions.clearVideosCache',
+              target: 'videos',
+            },
+            {
+              icon: BoxIcon,
+              label: 'menu.sidebar.cacheActions.clearModelsCache',
+              target: 'models',
+            },
+          ]
+        : [],
     [],
   );
 

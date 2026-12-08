@@ -36,6 +36,7 @@ async function loadBootstrap(): Promise<void> {
     window.__NIGHTINGALE_SERVER_FLAGS__ = {
       dataPathPinned: Boolean(bootstrap.dataPathPinned),
       libraryPinned: Boolean(bootstrap.libraryPinned),
+      account: bootstrap.account ?? null,
     };
   } catch {}
 }

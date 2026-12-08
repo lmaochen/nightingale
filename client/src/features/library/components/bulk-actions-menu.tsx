@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { canAdminister } from '@/bridge/account';
 import { useAnalysis } from '@/features/library/hooks/use-analysis';
 import { useSongs } from '@/features/library/queries/use-songs';
 import { useDialog } from '@/features/menu/hooks/use-dialog';
@@ -40,6 +41,19 @@ const CancelAnalysisItem = ({ count, onClick }: CancelAnalysisItemProps) => {
     <DropdownMenuItem variant="destructive" onClick={onClick}>
       <XCircleIcon />
       {t('library.bulkActionsMenu.cancelAnalysisCount', { count })}
+    </DropdownMenuItem>
+  );
+};
+
+const ReanalyzeAllItem = ({ onClick }: { onClick: () => void }) => {
+  if (!canAdminister()) {
+    return null;
+  }
+
+  return (
+    <DropdownMenuItem onClick={onClick}>
+      <RefreshCwIcon />
+      Re-analyze all (including new)
     </DropdownMenuItem>
   );
 };
@@ -109,15 +123,12 @@ export const BulkActionsMenu = () => {
           <ImageIcon />
           {t('library.bulkActionsMenu.refreshMetadata')}
         </DropdownMenuItem>
-        <DropdownMenuItem
+        <ReanalyzeAllItem
           onClick={() => {
             setOpen(false);
             setMode('reanalyze-all');
           }}
-        >
-          <RefreshCwIcon />
-          Re-analyze all (including new)
-        </DropdownMenuItem>
+        />
         {analyzedCount > 0 ? (
           <>
             <DropdownMenuSeparator />

@@ -1,3 +1,4 @@
+import { canAdminister } from '@/bridge/account';
 import { getServerFlags } from '@/bridge/server-flags';
 import { getSource } from '@/features/sources/lib/library-source';
 import {
@@ -57,7 +58,8 @@ export const useLibrarySourceActions = () => {
 
   // When the operator pins the library folder (NIGHTINGALE_LIBRARY_PATH), the
   // source is configured server-side and picking one in-app is disabled.
-  const { libraryPinned } = getServerFlags();
+  // Member accounts cannot change the source either.
+  const libraryPinned = getServerFlags().libraryPinned || !canAdminister();
 
   const source = configuredSource(config);
   const hasSource = source !== null;

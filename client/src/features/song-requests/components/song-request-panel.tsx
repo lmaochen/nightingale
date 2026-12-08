@@ -2,6 +2,7 @@ import { Loader2Icon, SearchIcon } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { useMemo, useState } from 'react';
 
+import { canAdminister } from '@/bridge/account';
 import {
   isSongRequestActive,
   type RequestTrack,
@@ -69,9 +70,10 @@ const ListHeader = ({
         </p>
       </div>
       <div className="flex shrink-0 gap-2">
-        {audience === 'host' && result.kind === 'playlist' && result.id !== null && (
-          <WatchPlaylistButton playlistId={result.id} />
-        )}
+        {audience === 'host' &&
+          canAdminister() &&
+          result.kind === 'playlist' &&
+          result.id !== null && <WatchPlaylistButton playlistId={result.id} />}
         <Button size="sm" onClick={onAddAll} disabled={disabled || shown === 0}>
           {tp('songRequests.addAll', shown)}
         </Button>
