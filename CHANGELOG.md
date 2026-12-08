@@ -25,6 +25,7 @@ below.
 
 ### Improvements
 
+- Easier to use on a phone: buttons, menus and text fields are larger and easier to tap, iPhones no longer zoom in when you tap a text field, and the sign-in page fits the screen.
 - Long stretches without lyrics in the middle of a song can be skipped with a Skip to lyrics button (or Enter), also from the phone remote and from guests' phones at a party.
 - Lyric placement and size can be changed during a song, from the settings on the playing screen and from the phone remote, and by guests at a party.
 - On very wide windows the interface no longer grows oversized: its size now follows the window's height as well as its width.

@@ -337,12 +337,12 @@ fn render_login(next: &str, failed: bool) -> String {
   :root {{ color-scheme: dark; }}
   body {{ margin: 0; min-height: 100dvh; display: grid; place-items: center;
     font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #fafafa; }}
-  form {{ width: min(22rem, 90vw); display: grid; gap: 0.9rem; padding: 2rem;
+  form {{ box-sizing: border-box; width: min(26rem, 90vw); display: grid; gap: 0.9rem; padding: 2rem;
     border: 1px solid #27272a; border-radius: 0.75rem; background: #18181b; }}
   h1 {{ margin: 0; font-size: 1.35rem; }}
   p {{ margin: 0; color: #a1a1aa; font-size: 0.9rem; }}
   label {{ font-size: 0.85rem; color: #d4d4d8; }}
-  input {{ padding: 0.7rem 0.8rem; border-radius: 0.5rem; border: 1px solid #3f3f46;
+  input {{ min-width: 0; padding: 0.7rem 0.8rem; border-radius: 0.5rem; border: 1px solid #3f3f46;
     background: #09090b; color: inherit; font-size: 1rem; }}
   input:focus-visible, button:focus-visible {{ outline: 2px solid #a78bfa; outline-offset: 2px; }}
   button {{ padding: 0.75rem; border: 0; border-radius: 0.5rem; background: #fafafa;
