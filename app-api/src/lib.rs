@@ -747,21 +747,22 @@ pub async fn dispatch(state: CommandState, name: &str, payload: Value) -> CmdRes
             }
             let args: Args = deserialize(payload)?;
             party_controller(&state, &args.token)?;
-            if !state.playback_status().active {
-                return Err(ApiError::bad_request("nothing is playing"));
-            }
+            let playing = state.playback_status().active;
+            let waiting = state.playback_queue.entries().map_err(ApiError::internal)?;
             let command = match args.command {
+                PartyCommand::Start if playing => {
+                    return Err(ApiError::bad_request("a song is already playing"));
+                }
+                PartyCommand::Start if waiting.is_empty() => {
+                    return Err(ApiError::bad_request("no song is waiting"));
+                }
+                PartyCommand::Start => PlaybackCommand::Next,
+                _ if !playing => return Err(ApiError::bad_request("nothing is playing")),
                 PartyCommand::Pause => PlaybackCommand::Pause,
                 PartyCommand::Resume => PlaybackCommand::Resume,
                 // With nothing waiting, skipping ends the song instead.
-                PartyCommand::Skip => {
-                    let waiting = state.playback_queue.entries().map_err(ApiError::internal)?;
-                    if waiting.is_empty() {
-                        PlaybackCommand::Exit
-                    } else {
-                        PlaybackCommand::Next
-                    }
-                }
+                PartyCommand::Skip if waiting.is_empty() => PlaybackCommand::Exit,
+                PartyCommand::Skip => PlaybackCommand::Next,
             };
             events.emit(
                 "playback-command-requested",
@@ -1256,6 +1257,8 @@ enum PartyCommand {
     Pause,
     Resume,
     Skip,
+    /// Start the waiting song now instead of after the party screen's countdown.
+    Start,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

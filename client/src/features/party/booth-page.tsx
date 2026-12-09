@@ -13,6 +13,7 @@ import { usePartyQuery } from '@/features/party/queries/use-party';
 import { t, tp, useTranslation } from '@/i18n';
 import { Button } from '@/shared/components/ui/button';
 import { Spinner } from '@/shared/components/ui/spinner';
+import { useConfig } from '@/shared/config/use-config';
 import { useLatestRef } from '@/shared/hooks/use-latest-ref';
 import { PARTY } from '@/shared/query-keys';
 
@@ -52,8 +53,8 @@ function Invite() {
 }
 
 /** Mounted per queue entry, so a new song at the head restarts the count. */
-function Countdown({ onElapsed }: { onElapsed: () => void }) {
-  const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_SECONDS);
+function Countdown({ seconds, onElapsed }: { seconds: number; onElapsed: () => void }) {
+  const [secondsLeft, setSecondsLeft] = useState(seconds);
   const onElapsedRef = useLatestRef(onElapsed);
   const firedRef = useRef(false);
 
@@ -70,6 +71,10 @@ function Countdown({ onElapsed }: { onElapsed: () => void }) {
     firedRef.current = true;
     onElapsedRef.current();
   }, [onElapsedRef, secondsLeft]);
+
+  if (seconds === 0) {
+    return null;
+  }
 
   return (
     <p className="text-lg text-muted-foreground tabular-nums" aria-live="polite">
@@ -93,12 +98,17 @@ function Singer({ entry }: { entry: PlaybackQueueEntry }) {
 
 type NextCardProps = {
   stage: Exclude<BoothStage, { kind: 'playing' | 'empty' }>;
+  countdownSeconds: number;
   onStart: () => void;
   onHold: () => void;
   onResume: () => void;
 };
 
-function NextStatus({ stage, onStart }: Pick<NextCardProps, 'stage' | 'onStart'>) {
+function NextStatus({
+  stage,
+  countdownSeconds,
+  onStart,
+}: Pick<NextCardProps, 'stage' | 'countdownSeconds' | 'onStart'>) {
   if (stage.kind === 'starting') {
     return (
       <output className="flex items-center gap-2 text-lg text-muted-foreground">
@@ -108,13 +118,19 @@ function NextStatus({ stage, onStart }: Pick<NextCardProps, 'stage' | 'onStart'>
     );
   }
   if (stage.kind === 'next') {
-    return <Countdown key={stage.entry.id} onElapsed={onStart} />;
+    return (
+      <Countdown
+        key={`${stage.entry.id}:${countdownSeconds}`}
+        seconds={countdownSeconds}
+        onElapsed={onStart}
+      />
+    );
   }
 
   return <p className="text-lg text-muted-foreground">{t('party.booth.held')}</p>;
 }
 
-function NextCard({ stage, onStart, onHold, onResume }: NextCardProps) {
+function NextCard({ stage, countdownSeconds, onStart, onHold, onResume }: NextCardProps) {
   const { entry } = stage;
 
   return (
@@ -131,7 +147,7 @@ function NextCard({ stage, onStart, onHold, onResume }: NextCardProps) {
         </div>
       </div>
 
-      <NextStatus stage={stage} onStart={onStart} />
+      <NextStatus stage={stage} countdownSeconds={countdownSeconds} onStart={onStart} />
 
       {stage.kind === 'starting' ? null : (
         <div className="flex flex-wrap gap-2">
@@ -226,7 +242,9 @@ export function PartyBoothPage() {
   useTranslation();
   const navigate = useNavigate();
   const { data: party } = usePartyQuery();
+  const { data: config } = useConfig();
   const { stage, entries, start, hold, resume } = useBoothAutoplay();
+  const countdownSeconds = config?.karaoke_countdown === false ? 0 : COUNTDOWN_SECONDS;
   const waiting = stage.kind === 'empty' || stage.kind === 'playing' ? entries : entries.slice(1);
 
   useNextSongPrewarm(entries.at(0)?.song.file_hash);
@@ -252,6 +270,7 @@ export function PartyBoothPage() {
               <StageCard
                 stage={stage}
                 party={party}
+                countdownSeconds={countdownSeconds}
                 onStart={start}
                 onHold={hold}
                 onResume={resume}

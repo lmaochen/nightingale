@@ -119,6 +119,7 @@ pub(crate) const ADMIN_CONFIG_KEYS: &[&str] = &[
     "karaoke_allow_guest_controls",
     "karaoke_fair_rotation",
     "karaoke_reactions",
+    "karaoke_countdown",
     "song_request_guest_list_limit",
     "song_request_videos",
     "analyzer_setup_version",

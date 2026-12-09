@@ -164,5 +164,9 @@ export type AppConfig = {
    * Let party guests send reactions to the screen from their phones.
    */
   karaoke_reactions: boolean | null;
+  /**
+   * Count down on the party screen before each song starts. `None` means on.
+   */
+  karaoke_countdown: boolean | null;
   analyzer_setup_version: number | null;
 };

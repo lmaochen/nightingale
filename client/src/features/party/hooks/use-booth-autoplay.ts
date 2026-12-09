@@ -1,11 +1,13 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import type { PlaybackQueueEntry } from '@/bridge/playback-queue';
+import { onPlaybackCommandRequested, onQueuePlaybackRequested } from '@/bridge/playback-status';
 import { usePlaybackStatusQuery } from '@/features/party/queries/use-party';
 import {
   usePlaybackQueueQuery,
   useStartNextPlaybackQueueSong,
 } from '@/features/playback-queue/use-playback-queue';
+import { useLatestRef } from '@/shared/hooks/use-latest-ref';
 
 export type BoothStage =
   /** A song is on the playback surface (a separate playback window). */
@@ -54,6 +56,41 @@ export function useBoothAutoplay() {
     playNext();
   }, [playNext]);
   const resume = useCallback(() => setHeld(false), []);
+  const startWaitingRef = useLatestRef(() => {
+    if (stage.kind === 'next' || stage.kind === 'held') {
+      start();
+    }
+  });
+
+  // A phone may start the waiting song early: a guest's remote, or the host's
+  // own "play queue".
+  useEffect(() => {
+    let cancelled = false;
+    const unlisteners: (() => void)[] = [];
+    const keep = (unlisten: () => void) => {
+      if (cancelled) {
+        unlisten();
+      } else {
+        unlisteners.push(unlisten);
+      }
+    };
+
+    void onPlaybackCommandRequested((command) => {
+      if (command === 'next') {
+        startWaitingRef.current();
+      }
+    }).then(keep);
+    void onQueuePlaybackRequested((players) => {
+      if (players?.length === 0) {
+        startWaitingRef.current();
+      }
+    }).then(keep);
+
+    return () => {
+      cancelled = true;
+      unlisteners.forEach((unlisten) => unlisten());
+    };
+  }, [startWaitingRef]);
 
   return { stage, entries, start, hold, resume };
 }

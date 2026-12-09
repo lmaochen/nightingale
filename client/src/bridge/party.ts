@@ -30,7 +30,7 @@ export type PartySnapshot = z.infer<typeof partySnapshotSchema>;
 export type PartyTicket = z.infer<typeof partyTicketSchema>;
 
 /** Transport actions a guest may request; the host decides how to run them. */
-export type PartyCommand = 'pause' | 'resume' | 'skip';
+export type PartyCommand = 'pause' | 'resume' | 'skip' | 'start';
 
 /** The subset of playback controls the host accepts from guests. */
 export type PartyControl = Extract<

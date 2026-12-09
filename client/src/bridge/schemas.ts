@@ -207,6 +207,7 @@ export const appConfigSchema: z.ZodType<AppConfig> = z.object({
   mic_echo: nullableBoolean,
   karaoke_fair_rotation: nullableBoolean,
   karaoke_reactions: nullableBoolean,
+  karaoke_countdown: nullableBoolean,
   analyzer_setup_version: nullableNumber,
 });
 

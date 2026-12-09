@@ -1310,6 +1310,27 @@ export const SettingsPage = () => {
                   </Button>
                 </ButtonGroup>
               </Field>
+
+              <Field>
+                <Label>{t('settings.extras.countdown')}</Label>
+                <Hint>{t('settings.extras.countdownHint')}</Hint>
+                <ButtonGroup>
+                  <Button
+                    variant={config?.karaoke_countdown === false ? 'default' : 'outline'}
+                    onClick={() => mutate({ karaoke_countdown: false })}
+                    className={getFocusClassName(NAV.karaoke.countdown, 0)}
+                  >
+                    {t('settings.extras.off')}
+                  </Button>
+                  <Button
+                    variant={config?.karaoke_countdown === false ? 'outline' : 'default'}
+                    onClick={() => mutate({ karaoke_countdown: true })}
+                    className={getFocusClassName(NAV.karaoke.countdown, 1)}
+                  >
+                    {t('settings.extras.on')}
+                  </Button>
+                </ButtonGroup>
+              </Field>
             </FieldGroup>
           </TabsContent>
         </Tabs>

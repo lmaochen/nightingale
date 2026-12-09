@@ -136,6 +136,7 @@ export const DEFAULTS = {
   mic_echo: false,
   karaoke_fair_rotation: false,
   karaoke_reactions: false,
+  karaoke_countdown: true,
   auto_rescan_seconds: 0,
   auto_analyze_new_content: false,
   song_request_videos: null,
@@ -179,6 +180,7 @@ export const DEFAULTS = {
   | 'mic_echo'
   | 'karaoke_fair_rotation'
   | 'karaoke_reactions'
+  | 'karaoke_countdown'
   | 'auto_rescan_seconds'
   | 'auto_analyze_new_content'
   | 'song_request_videos'
@@ -265,6 +267,7 @@ export const NAV = {
     guestListLimit: 5,
     fairRotation: 6,
     reactions: 7,
+    countdown: 8,
   },
 } as const;
 

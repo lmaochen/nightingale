@@ -321,6 +321,9 @@ pub struct AppConfig {
     /// Let party guests send reactions to the screen from their phones.
     #[serde(default)]
     pub karaoke_reactions: Option<bool>,
+    /// Count down on the party screen before each song starts. `None` means on.
+    #[serde(default)]
+    pub karaoke_countdown: Option<bool>,
     #[serde(default)]
     pub analyzer_setup_version: Option<u32>,
 }
@@ -416,6 +419,7 @@ impl Default for AppConfig {
             mic_echo: None,
             karaoke_fair_rotation: None,
             karaoke_reactions: None,
+            karaoke_countdown: None,
             analyzer_setup_version: None,
         }
     }

@@ -80,6 +80,8 @@ function SkipButtons({ progress, busy, onControl }: SkipButtonsProps) {
 
 type GuestRemoteProps = {
   allowed: boolean;
+  /** A song is waiting on the party screen and nothing is playing yet. */
+  canStart: boolean;
   progress: PlaybackProgress | undefined;
   options: PlaybackOptions | undefined;
   busy: boolean;
@@ -90,6 +92,7 @@ type GuestRemoteProps = {
 /** Requests to the host's playback surface; the phone plays nothing itself. */
 export function GuestRemote({
   allowed,
+  canStart,
   progress,
   options,
   busy,
@@ -102,7 +105,18 @@ export function GuestRemote({
     return <RemoteUnavailable message={t('party.remote.off')} />;
   }
   if (progress?.active !== true) {
-    return <RemoteUnavailable message={t('party.remote.idle')} />;
+    return canStart ? (
+      <Button
+        className="h-14 text-sm [&_svg]:size-5"
+        disabled={busy}
+        onClick={() => onCommand('start')}
+      >
+        <PlayIcon aria-hidden="true" />
+        {t('party.remote.startNext')}
+      </Button>
+    ) : (
+      <RemoteUnavailable message={t('party.remote.idle')} />
+    );
   }
 
   return (

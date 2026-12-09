@@ -128,6 +128,7 @@ function GuestLobby({ token, guest, party, onLeave }: GuestLobbyProps) {
         <TabsContent value="remote" className={`${TAB_CONTENT_CLASS} overflow-y-auto`}>
           <GuestRemote
             allowed={canControl}
+            canStart={entries.length > 0}
             progress={progress}
             options={options}
             busy={command.isLoading}
