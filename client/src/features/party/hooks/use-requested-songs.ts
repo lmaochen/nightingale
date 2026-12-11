@@ -50,6 +50,7 @@ async function findInLibrary(track: RequestTrack): Promise<Song | null> {
       search: null,
       genre: null,
       folder: null,
+      source_id: null,
     },
     sort: null,
     skip: 0,

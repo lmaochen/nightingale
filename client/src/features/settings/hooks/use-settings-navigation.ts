@@ -190,7 +190,7 @@ export function useSettingsNavigation({
       if (tab === 'library') {
         return adjustLibrary();
       }
-      return adjustAnalysis();
+      return tab === 'log' ? false : adjustAnalysis();
     },
   });
 

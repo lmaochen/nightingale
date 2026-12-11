@@ -27,6 +27,7 @@ const QUEUEABLE: LibraryMenuFilters = {
   transcript_source: null,
   search: null,
   folder: null,
+  source_id: null,
 };
 
 type Order = 'artist' | 'title';

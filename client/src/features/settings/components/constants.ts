@@ -9,7 +9,7 @@ import type { GuestListLimit } from '@/types/GuestListLimit';
 
 export { PLAYBACK_SCALE_MAX, PLAYBACK_SCALE_MIN } from '@/features/playback/lib/display-scale';
 
-export type SettingsTab = 'general' | 'playback' | 'analysis' | 'library' | 'karaoke';
+export type SettingsTab = 'general' | 'playback' | 'analysis' | 'library' | 'karaoke' | 'log';
 export type SettingsOption = {
   value: string;
   label: TranslationKey;
@@ -22,6 +22,7 @@ export const SETTINGS_TABS: { value: SettingsTab; label: TranslationKey }[] = [
   { value: 'analysis', label: 'settings.constants.analysis' },
   { value: 'library', label: 'settings.constants.library' },
   { value: 'karaoke', label: 'settings.constants.karaoke' },
+  { value: 'log', label: 'settings.constants.log' },
 ];
 
 const TAB_COUNT = SETTINGS_TABS.length;
@@ -67,6 +68,11 @@ export const ALIGN_BACKENDS: SettingsOption[] = [
     value: 'qwen',
     label: 'settings.constants.qwenForcedAlignmentExperimental',
     description: 'settings.constants.aFastAiModelCoveringDescription',
+  },
+  {
+    value: 'wav2vec2_bert_2pass',
+    label: 'settings.constants.wav2vec2BertTwoPassAlignmentExperimental',
+    description: 'settings.constants.splitsTheSongAtNaturalDescription',
   },
 ];
 
@@ -315,6 +321,9 @@ export function getSettingsStops(
   }
   if (tab === 'karaoke') {
     return [TAB_COUNT, 2, 1, 1, 2, GUEST_LIST_LIMIT_OPTIONS.length, 2, 2, 2];
+  }
+  if (tab === 'log') {
+    return [TAB_COUNT, 2];
   }
 
   return isParakeet

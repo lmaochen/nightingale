@@ -263,6 +263,10 @@
     width: auto;
   }
 
+  .song-table-source {
+    width: 8rem;
+  }
+
   .song-table-duration {
     width: 5rem;
   }
@@ -317,6 +321,7 @@
   }
 
   @container (max-width: 520px) {
+    .song-table-source,
     .song-table-thumbnail {
       display: none;
     }

@@ -38,6 +38,7 @@ import {
   getAnalysisNav,
   type SettingsTab,
 } from '@/features/settings/components/constants';
+import { LogViewer } from '@/features/settings/components/log-viewer';
 import { MicrophoneSettings } from '@/features/settings/components/microphone-settings';
 import { PlaybackPreview } from '@/features/settings/components/playback-preview';
 import {
@@ -1332,6 +1333,10 @@ export const SettingsPage = () => {
                 </ButtonGroup>
               </Field>
             </FieldGroup>
+          </TabsContent>
+
+          <TabsContent value="log" className="mt-4">
+            <LogViewer />
           </TabsContent>
         </Tabs>
 

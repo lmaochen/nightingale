@@ -29,6 +29,7 @@ import secrets
 import socket
 import sys
 import threading
+import traceback
 
 THREAD_COUNT_ENV_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 CGROUP_V1_CPU_DIRS = ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct")
@@ -134,6 +135,16 @@ def process_song(cmd, device):
         log_vram("song_end")
 
 
+MAX_ERROR_MSG_CHARS = 4000
+
+
+def _clip_error(msg):
+    """Keep the tail of a traceback: that is where the actual error sits."""
+    if len(msg) <= MAX_ERROR_MSG_CHARS:
+        return msg
+    return "… (truncated)\n" + msg[-MAX_ERROR_MSG_CHARS:]
+
+
 def _send(wfile, payload):
     try:
         wfile.write(json.dumps(payload, ensure_ascii=False) + "\n")
@@ -232,7 +243,6 @@ def main():
                     process_song(cmd, device)
                     _send(wfile, {"type": "done", "hash": cmd.get("hash", "")})
                 except Exception as e:
-                    import traceback
                     traceback.print_exc(file=sys.stderr)
                     err_str = str(e)
                     if is_oom(err_str):
@@ -243,9 +253,11 @@ def main():
                                 file=sys.stderr, flush=True,
                             )
                         end_of_song_cleanup()
-                        _send(wfile, {"type": "error", "kind": "oom", "msg": err_str})
+                        kind = "oom"
                     else:
-                        _send(wfile, {"type": "error", "kind": "generic", "msg": err_str})
+                        kind = "generic"
+                    msg = _clip_error(traceback.format_exc())
+                    _send(wfile, {"type": "error", "kind": kind, "msg": msg})
             else:
                 _send(wfile, {"type": "error", "kind": "generic", "msg": f"Unknown command: {ctype!r}"})
     finally:

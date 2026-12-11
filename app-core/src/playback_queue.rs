@@ -34,11 +34,12 @@ impl PlaybackQueue {
     pub fn add(
         &self,
         file_hash: &str,
+        source_id: Option<&str>,
         tempo: f64,
         key_offset: i32,
         add_to_front: bool,
     ) -> Result<Vec<PlaybackQueueEntry>, String> {
-        let song = load_queueable_song(file_hash)?;
+        let song = load_queueable_song(file_hash, source_id)?;
         let fair_rotation = AppConfig::load().karaoke_fair_rotation();
         let mut entries = self
             .entries
@@ -69,7 +70,7 @@ impl PlaybackQueue {
         file_hash: &str,
         guest: PartyGuest,
     ) -> Result<Vec<PlaybackQueueEntry>, String> {
-        let song = load_queueable_song(file_hash)?;
+        let song = load_queueable_song(file_hash, None)?;
         let fair_rotation = AppConfig::load().karaoke_fair_rotation();
         let mut entries = self
             .entries
@@ -214,10 +215,8 @@ fn turn_index(
     entries.len()
 }
 
-fn load_queueable_song(file_hash: &str) -> Result<Song, String> {
-    let song = SongsStore::load_by_hashes(&[file_hash.to_string()])
-        .into_iter()
-        .next()
+fn load_queueable_song(file_hash: &str, source_id: Option<&str>) -> Result<Song, String> {
+    let song = SongsStore::load_by_hash(file_hash, source_id)
         .ok_or_else(|| "song not found".to_string())?;
     if !song.is_analyzed {
         return Err("song must be analyzed before it can be queued".to_string());

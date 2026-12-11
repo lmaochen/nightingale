@@ -4,6 +4,7 @@ import type { CachePaths } from './CachePaths';
 import type { CustomBackground } from './CustomBackground';
 import type { GuestListLimit } from './GuestListLimit';
 import type { LibrarySource } from './LibrarySource';
+import type { LibrarySourceEntry } from './LibrarySourceEntry';
 import type { LyricsPosition } from './LyricsPosition';
 import type { PlaybackPlayer } from './PlaybackPlayer';
 import type { SongSort } from './SongSort';
@@ -17,6 +18,7 @@ export type AppConfig = {
    */
   last_folder: string | null;
   library_source: LibrarySource | null;
+  library_sources: Array<LibrarySourceEntry>;
   last_theme: number | null;
   custom_backgrounds: Array<CustomBackground>;
   last_background: BackgroundSelection | null;

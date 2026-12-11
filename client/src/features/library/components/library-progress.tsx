@@ -24,6 +24,11 @@ function sourceLabel(source: LibrarySource | null | undefined): string {
   }
 }
 
+const connectingSource = (
+  sources: { label: string }[] | undefined,
+  source: LibrarySource | null | undefined,
+): string => sources?.[0]?.label ?? sourceLabel(source);
+
 export const LibraryProgress = () => {
   const { data: meta } = useSongsMeta();
   const { data: config } = useConfig();
@@ -41,7 +46,7 @@ export const LibraryProgress = () => {
   // `/Items`, Navidrome `getAlbumList2`, Plex section metadata). Once the
   // scan has finished with nothing found, say so instead.
   if (folder && count === 0 && processed_count === 0) {
-    const source = sourceLabel(config?.library_source);
+    const source = connectingSource(config?.library_sources, config?.library_source);
 
     if (!scanning) {
       return (

@@ -15,9 +15,6 @@ below.
 
 ### Features
 
-- Added French as an interface language.
-- Playback now has matching sliders for overall volume and guide vocals, plus pickers for microphone, background theme and video flavor, a monitor toggle, and a play/pause button, shown compactly with a single click to reveal the full controls and another to hide them for an uncluttered screen, with Nightingale remembering which of the three you left them in, with keyboard shortcuts shown as key caps beside each control. On touch screens these replace the old block of large on-screen buttons. Your choices carry over to future songs, and overall volume also controls the final score sound.
-- Songs now carry a genre, read from file tags or the source library (Jellyfin/Navidrome/Plex) when available. The library sidebar gets a new Genres section, and genre is a filter alongside artist and album.
 - Request songs without a separate Downtify server. The host and karaoke guests can search, or paste a Spotify song, album, playlist, or artist link, and Nightingale downloads the songs into a Requests folder in your library, sorted into artist and album folders. When an official music video exists it can come along and play as the background, which you can switch off per song or turn off in Settings. A setting decides how much of a playlist a guest can add at once, and songs that were already downloaded are never fetched twice. If YouTube blocks downloads on a server, send YouTube traffic through a proxy such as a VPN (with gluetun, Nightingale switches to another VPN server when YouTube blocks the current one), add a PO token provider, or place a YouTube cookies file named `youtube-cookies.txt` in the Nightingale data folder, which Nightingale keeps signed in. Connect a slskd (Soulseek) instance to fetch songs from Soulseek first as MP3 320 or FLAC, with YouTube as the fallback. When a song's official upload cannot be played from the server's location, another YouTube match is used instead. With a proxy configured, every lookup and download goes through it, never from the server's own address. A downloaded song that turned out to be the wrong one can be deleted from its details panel, and requested again afterwards. Up to three songs download at once, each starting within a few seconds, and unfinished downloads carry on after a restart. Watch a Spotify playlist and the songs added to it download by themselves every few hours, or right away with Check now. Each download shows roughly how long it has left, and the list shows when everything should be done.
 - Accounts on a self-hosted server: everyone signs in with their own username and password. The first account, created with the server password, is the admin; everyone else registers with a one-use invite code the admin creates under Accounts, valid for 7 days. Members can sing, queue, host parties, request songs and edit lyrics, while Settings, the library source, cache clearing and accounts stay with the admin. Each account has its own singer profiles: a new member starts with one under their username, scores are saved to their own profile, and the leaderboards still show everyone.
 - Servers without a GPU can analyze songs on a rented cloud GPU: deploy the bundled Modal service (`docker/modal_analyzer.py`) and set `NIGHTINGALE_REMOTE_ANALYZER_URL` and `NIGHTINGALE_REMOTE_ANALYZER_TOKEN`. Songs are uploaded for analysis and ready in a couple of minutes, up to three analyze at once on their own GPUs, and Nightingale falls back to analyzing locally if the service is unreachable.
@@ -37,8 +34,6 @@ below.
 - Songs waiting for or in analysis show roughly when they will be ready, and Analyze next moves a song to the front of the analysis queue.
 - Lyrics stay in sync on fast songs such as rap: when the lyrics found online come with line timings for the same recording, each line is now held to its timing and only the words inside it are timed. Timings made for a release with a longer or shorter intro are shifted to match your recording first. Re-analyze a song's lyrics to pick this up.
 - The pitch guide is steadier: it only shows notes where there are lyrics to sing, so instrumental breaks, quiet passages and long outros stay empty, it no longer jumps an octave mid-note, and pitch scoring follows the same cleaned-up guide you see on screen.
-- A small blue hint now appears on the profile picture and next to “Re-run Setup” for existing installs that should re-run setup to pick up the new analysis optimizations. It disappears for good once setup is run again.
-- Playback now requests a screen wake lock while a song is actively playing, so mobile and desktop browsers stop dimming or locking the screen mid-song. The lock releases on pause, on song end, and when the tab is backgrounded, and is re-requested automatically once the tab is visible again while still playing. No effect where the browser doesn't support the Wake Lock API. Check [caniuse](https://caniuse.com/wake-lock) for capabilities.
 - Separating vocals with the karaoke model is more than twice as fast on NVIDIA GPUs, with no audible change to the stems.
 
 ### Fixes
@@ -46,6 +41,30 @@ below.
 - Songs whose lyrics search returned an incomplete result no longer lose their lyrics and fall back to guessed ones, and aligning line-timed lyrics no longer drifts after a line with a question or exclamation in the middle.
 - Song analysis is faster in Docker containers with a CPU limit: the analyzer now matches its worker threads to the limit instead of fighting it.
 - An empty library folder now says no songs were found once the scan finishes, instead of showing “Connecting…” forever.
+
+## [1.5.0] - 2026-12-08
+
+### Features
+
+- Added support for multiple song sources: combine a local folder with Plex, Jellyfin, and Navidrome, with per-source status and filtering while duplicate tracks stay separate.
+- Added French as an interface language.
+- Added an experimental "Wav2Vec2-BERT Two-Pass Alignment" lyric timing option for English songs. It splits each song at natural pauses and re-times each chunk with a second model, falling back to the usual WhisperX timing wherever that model isn't confident or a song has no safe pause structure.
+- Playback now has matching sliders for overall volume and guide vocals, plus pickers for microphone, background theme and video flavor, a monitor toggle, and a play/pause button, shown compactly with a single click to reveal the full controls and another to hide them for an uncluttered screen, with Nightingale remembering which of the three you left them in, with keyboard shortcuts shown as key caps beside each control. On touch screens these replace the old block of large on-screen buttons. Your choices carry over to future songs, and overall volume also controls the final score sound.
+- Songs in `.aiff` and `.aif` files are now picked up from your library like any other audio format.
+- Songs now carry a genre, read from file tags or the source library (Jellyfin/Navidrome/Plex) when available. The library sidebar gets a new Genres section, and genre is a filter alongside artist and album.
+- A failed analysis status badge now opens the failure log so you can read and copy the details. The log shows the analyzer's own error output, including FFmpeg's message and a CUDA out-of-memory traceback, instead of a generic “CUDA out of memory”.
+- Settings has a new Log tab that shows the application log live, so you can watch what Nightingale is doing while a song is analyzed or an error happens. Self-hosted servers now also write `nightingale.log` to their data folder instead of logging to the container output only.
+
+### Improvements
+
+- A small blue hint now appears on the profile picture and next to “Re-run Setup” for existing installs that should re-run setup to pick up the new analysis optimizations. It disappears for good once setup is run again.
+- Playback now requests a screen wake lock while a song is actively playing, so mobile and desktop browsers stop dimming or locking the screen mid-song. The lock releases on pause, on song end, and when the tab is backgrounded, and is re-requested automatically once the tab is visible again while still playing. No effect where the browser doesn't support the Wake Lock API. Check [caniuse](https://caniuse.com/wake-lock) for capabilities.
+- The library search field now has a clear button, so you can drop the current search with one click instead of selecting and deleting the text. It disappears while the field is empty.
+
+### Fixes
+
+- Re-running setup now installs the Wav2Vec2-BERT two-pass alignment modules, so selecting that lyric timing option no longer fails with `ModuleNotFoundError`.
+- Setup now downloads FFmpeg from GitHub mirrors for Linux and Windows, so the bundled tools arrive much faster than the old slow static-build host. macOS keeps its signed Evermeet build, updated to FFmpeg 9.1.
 - Lyric lines now scale with viewport width and balance wrapped lines, so medium-length sentences no longer strand their last word on a new line.
 - The desktop window bar stays visible and usable while the setup wizard or the small-screen sidebar menu is open, and it no longer takes up space over the playback screen.
 - The phone queue link now keeps the same address across launches, so a QR code scanned earlier keeps working. A phone that scans a new code is also no longer turned away as "remote link is not valid" because of a cookie left from an earlier code.

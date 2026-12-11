@@ -75,6 +75,7 @@ const GUEST_COMMANDS: &[&str] = &[
 /// backgrounds, and standing playlist watches. Members get everything else.
 const ADMIN_COMMANDS: &[&str] = &[
     "set_library_source",
+    "remove_library_source",
     "clear_library_source",
     "jellyfin_login",
     "navidrome_login",
@@ -84,6 +85,7 @@ const ADMIN_COMMANDS: &[&str] = &[
     "clear_videos_command",
     "clear_models_command",
     "clear_all",
+    "read_log",
     "reanalyze_all",
     "trigger_setup",
     "add_custom_background_url",
@@ -100,6 +102,7 @@ pub(crate) const ADMIN_CONFIG_KEYS: &[&str] = &[
     "cache_paths",
     "last_folder",
     "library_source",
+    "library_sources",
     "custom_backgrounds",
     "whisper_model",
     "beam_size",

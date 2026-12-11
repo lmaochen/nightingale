@@ -16,7 +16,7 @@ export type DialogMode =
   | 'accounts'
   | 'reanalyze-all'
   | 'clear-playback-queue'
-  | 'folder-source-confirm'
+  | 'folder-connect'
   | 'jellyfin-connect'
   | 'navidrome-connect'
   | 'plex-connect'

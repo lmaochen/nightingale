@@ -44,7 +44,7 @@ const withoutAnalysisCache = (song: Song): Song => ({
 
 export const useAnalysis = () => {
   const queryClient = useQueryClient();
-  const { artist, album, genre, playlist, folder, query, status, transcript_source } =
+  const { artist, album, genre, playlist, folder, query, status, transcript_source, source_id } =
     useLibraryFilter();
   const { search } = useSearch();
 
@@ -58,6 +58,7 @@ export const useAnalysis = () => {
       query,
       status,
       transcript_source,
+      source_id,
       search: search || null,
     });
 
@@ -218,6 +219,7 @@ export const useAnalysis = () => {
     query,
     status,
     transcript_source,
+    source_id,
     search,
   ]);
 };

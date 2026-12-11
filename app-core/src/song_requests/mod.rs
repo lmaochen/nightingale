@@ -521,12 +521,16 @@ pub fn delete_download(file_hash: &str) -> Result<(), SongRequestError> {
 }
 
 fn requests_dir(config: &AppConfig) -> Result<PathBuf, SongRequestError> {
-    match &config.library_source {
-        Some(LibrarySource::Folder { path }) => Ok(path.join(REQUESTS_FOLDER)),
-        _ => Err(SongRequestError::Unavailable(
-            "Song requests need a local folder library".to_string(),
-        )),
-    }
+    config
+        .library_sources
+        .iter()
+        .find_map(|entry| match &entry.source {
+            LibrarySource::Folder { path } => Some(path.join(REQUESTS_FOLDER)),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            SongRequestError::Unavailable("Song requests need a local folder library".to_string())
+        })
 }
 
 /// Resolve search text or a Spotify link into tracks. Guests only see as

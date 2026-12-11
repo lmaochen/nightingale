@@ -10,6 +10,7 @@ export type SongStatusInfo = {
   className?: string;
   isAnalyzing?: boolean;
   isReady?: boolean;
+  failureMessage?: string;
 };
 
 export function formatTranscriptSource(source: Song['transcript_source']): string {
@@ -57,7 +58,11 @@ export function getSongStatusInfo(
       };
     }
     if ('Failed' in queueStatus) {
-      return { label: t('library.songStatus.failed'), variant: 'destructive' };
+      const failureMessage = queueStatus.Failed.trim();
+
+      return failureMessage === ''
+        ? { label: t('library.songStatus.failed'), variant: 'destructive' }
+        : { label: t('library.songStatus.failed'), variant: 'destructive', failureMessage };
     }
   }
 

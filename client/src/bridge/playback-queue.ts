@@ -20,14 +20,29 @@ export const parsePlaybackQueue = (value: unknown): PlaybackQueueEntry[] =>
 export const loadPlaybackQueue = async (): Promise<PlaybackQueueEntry[]> =>
   parsePlaybackQueue(await invoke('load_playback_queue'));
 
-export const addPlaybackQueueEntry = async (
-  fileHash: string,
-  tempo: number,
-  keyOffset: number,
+type AddPlaybackQueueEntryArgs = {
+  fileHash: string;
+  sourceId: string | null;
+  tempo: number;
+  keyOffset: number;
+  addToFront?: boolean;
+};
+
+export const addPlaybackQueueEntry = async ({
+  fileHash,
+  sourceId,
+  tempo,
+  keyOffset,
   addToFront = false,
-): Promise<PlaybackQueueEntry[]> =>
+}: AddPlaybackQueueEntryArgs): Promise<PlaybackQueueEntry[]> =>
   parsePlaybackQueue(
-    await invoke('add_playback_queue_entry', { fileHash, tempo, keyOffset, addToFront }),
+    await invoke('add_playback_queue_entry', {
+      fileHash,
+      sourceId,
+      tempo,
+      keyOffset,
+      addToFront,
+    }),
   );
 
 export const movePlaybackQueueEntry = async (
